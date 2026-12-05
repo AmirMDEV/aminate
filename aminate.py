@@ -40,6 +40,7 @@ _WORKFLOW_MODULE_NAMES = (
     "maya_rotation_doctor",
     "maya_skin_transfer",
     "maya_skinning_cleanup",
+    "maya_retop_tool",
     "maya_root_motion",
     "maya_rig_scale_export",
     "maya_rig_scale_setup",

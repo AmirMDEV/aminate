@@ -1223,6 +1223,27 @@ window.AMINATE_DOCS = {
       "searchTerms": "skinning skin weights bones joints mesh transforms freeze scale clothing topology transfer copy"
     },
     {
+      "id": "retop-tool",
+      "icon": "RT",
+      "short": "Retop",
+      "title": "Retop Tool",
+      "media": "",
+      "purpose": "Rebuild a polygon mesh as a separate mesh made of quads.",
+      "when": "A sculpt or decimated mesh needs a new quad layout.",
+      "before": "Select one polygon mesh in Maya and check that its edges are manifold.",
+      "steps": [
+        "Open Retop Tool from the Aminate tool picker.",
+        "Set the target face count and run Instant Retop, or use Guided Retop to brush edge directions in Instant Meshes.",
+        "For Guided Retop, solve the position field, extract a pure quad mesh and import the exported OBJ in Aminate."
+      ],
+      "buttons": ["Run Instant Retop", "Open Guided Retop", "Import Guided Result"],
+      "see": "Maya creates and selects a separate quad mesh alongside the source.",
+      "help": "Clean up non-manifold input before remeshing. Inspect edge flow and openings before transferring skin weights.",
+      "number": "21",
+      "tabTitle": "Retop Tool",
+      "searchTerms": "retop retopology remesh topology quadriflow instant meshes guided"
+    },
+    {
       "id": "root-motion",
       "icon": "RM",
       "short": "Root Motion",
@@ -1284,7 +1305,7 @@ window.AMINATE_DOCS = {
           ]
         }
       ],
-      "number": "21"
+      "number": "22"
     },
     {
       "id": "rig-scale",
@@ -1312,7 +1333,7 @@ window.AMINATE_DOCS = {
       "before": "Choose the character and skeleton you want to export.",
       "see": "A separate scaled group appears in the scene and the source rig stays as it was.",
       "help": "If the copy is the wrong size, delete the copy and make it again with a corrected multiplier. Never scale the original just to test an export.",
-      "number": "22",
+      "number": "23",
       "tabTitle": "Rig Scale",
       "mediaItems": [
         {
@@ -1349,7 +1370,7 @@ window.AMINATE_DOCS = {
       "before": "Have a video or image sequence and know the frame where it should start.",
       "see": "The reference lines up with the Maya timeline, and the tracing card stays in the chosen view while you animate.",
       "help": "If the timing is off, change Start Frame on the existing card instead of making a second card.",
-      "number": "23",
+      "number": "24",
       "tabTitle": "Video Reference",
       "mediaItems": [
         {
@@ -1383,7 +1404,7 @@ window.AMINATE_DOCS = {
       "before": "Highlight the frame range that the note belongs to and write the note in plain words.",
       "see": "A coloured range appears over the timeline and the note reader shows it at the matching frame.",
       "help": "Use a short title so the strip stays readable. The full note is still available when you hover or open the reader.",
-      "number": "24",
+      "number": "25",
       "tabTitle": "Timeline Notes",
       "mediaItems": [
         {
@@ -1503,7 +1524,7 @@ window.AMINATE_DOCS = {
           ]
         }
       ],
-      "number": "25",
+      "number": "26",
       "tabTitle": "Smear Frames",
       "searchTerms": "smear stretch speed motion shape vertices sculpt frame unreal morph export"
     },
@@ -1537,7 +1558,7 @@ window.AMINATE_DOCS = {
       "before": "Take a screenshot of the current look or remember the Reset button.",
       "see": "The selected Aminate accents update while neutral panels stay dark and readable.",
       "help": "If a colour hides text or makes a normal button look dangerous, reset it and choose a calmer colour with more contrast.",
-      "number": "26",
+      "number": "27",
       "tabTitle": "Customization",
       "searchTerms": "theme appearance graphite studio contrast toolkit spectrum colours colors tooltip text size"
     }

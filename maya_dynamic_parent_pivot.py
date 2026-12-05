@@ -79,9 +79,9 @@ DOCKED_WORKFLOW_MIN_HEIGHT = 480
 FOLLOW_AMIR_URL = "https://followamir.com"
 DEFAULT_DONATE_URL = "https://www.paypal.com/donate/?hosted_button_id=2U2GXSKFJKJCA"
 DONATE_URL = os.environ.get("AMIR_PAYPAL_DONATE_URL") or os.environ.get("AMIR_DONATE_URL") or DEFAULT_DONATE_URL
-VERSION_LABEL = "Version 0.3.17"
+VERSION_LABEL = "Version 0.3.18"
 TUTORIALS_DOCS_RELATIVE_PATH = os.path.join("docs", "index.html")
-TUTORIAL_RELEASE_URL = "https://github.com/AmirMDEV/aminate/releases/download/v0.3.17/Aminate_v0.3.17_offline_tutorial.zip"
+TUTORIAL_RELEASE_URL = "https://github.com/AmirMDEV/aminate/releases/download/v0.3.18/Aminate_v0.3.18_offline_tutorial.zip"
 DEFAULT_SHELF_NAME = maya_shelf_utils.DEFAULT_SHELF_NAME
 DEFAULT_SHELF_BUTTON_LABEL = "Aminate"
 SHELF_BUTTON_DOC_TAG = "aminateShelfButton"
@@ -118,6 +118,7 @@ TAB_HISTORY_TIMELINE = "History Timeline"
 TAB_ONION = "Onion Skin"
 TAB_ROTATION = "Rotation Doctor"
 TAB_SKIN = "Character Skinning"
+TAB_RETOP = "Retop Tool"
 TAB_ROOT_MOTION = "Root Motion"
 TAB_RIG_SCALE = "Rig Scale"
 TAB_VIDEO = "Video Reference"
@@ -338,6 +339,7 @@ AMINATE_TAB_CATEGORY = {
     TAB_ONION: "creative",
     TAB_ROTATION: "primary",
     TAB_SKIN: "rigging",
+    TAB_RETOP: "rigging",
     TAB_ROOT_MOTION: "rigging",
     TAB_RIG_SCALE: "rigging",
     TAB_VIDEO: "review",
@@ -687,6 +689,7 @@ TAB_HELP_TEXT = {
     TAB_ONION: "See faint copies of earlier and later poses beside the current pose.",
     TAB_ROTATION: "Find and fix unwanted twists or flips in animated controls.",
     TAB_SKIN: "Fix a character's transforms or copy how its skin follows the bones.",
+    TAB_RETOP: "Rebuild a selected mesh as a separate quad mesh.",
     TAB_ROOT_MOTION: "Animate the root independently while preserving the body, then bake root motion.",
     TAB_RIG_SCALE: "Add a checked scale control to your rig, or make a separate resized export copy.",
     TAB_VIDEO: "Put a video or picture in the view to follow or trace.",
@@ -787,6 +790,11 @@ TAB_WORKFLOW_STEPS = {
         "For a whole rig, select its top group and click Copy Whole Character.",
         "For weight transfer, load source meshes and target meshes, then click Transfer Skin.",
     ),
+    TAB_RETOP: (
+        "Select one polygon mesh.",
+        "Run Instant Retop for automatic quads, or open Guided Retop to brush edge directions.",
+        "Check the separate result before transferring UVs or skin weights.",
+    ),
     TAB_ROOT_MOTION: (
         "Pick the root and set the frame range. Move to the offset reference frame.",
         "Prepare, then key the root helper or follow a picked bone or controller.",
@@ -841,6 +849,7 @@ TAB_SEARCH_TERMS = {
     TAB_ONION: "ghost ghosts previous next past future poses spacing arc timing onion skin",
     TAB_ROTATION: "rotation flip twist gimbal euler quaternion spins smooth cleanup",
     TAB_SKIN: "skinning skin weights bones joints mesh transforms freeze scale clothing topology transfer copy",
+    TAB_RETOP: "retop retopology remesh topology quadriflow instant meshes guided",
     TAB_ROOT_MOTION: "root motion independent hips cog follow offset bake keyframes translate rotate scale",
     TAB_RIG_SCALE: "resize size bigger smaller scale character skeleton export unreal fbx",
     TAB_VIDEO: "video image picture reference trace tracing card audio follow overlay sequence",
@@ -883,6 +892,7 @@ TAB_TUTORIAL_SECTION_IDS = {
     TAB_ONION: "onion-skin",
     TAB_ROTATION: "rotation-doctor",
     TAB_SKIN: "character-skinning",
+    TAB_RETOP: "retop-tool",
     TAB_ROOT_MOTION: "root-motion",
     TAB_RIG_SCALE: "rig-scale",
     TAB_VIDEO: "video-reference",
@@ -1396,56 +1406,6 @@ def _hide_workspace_control(name):
     # Maya 2026 can fault when a retained Aminate workspace changes native
     # visibility.  Launch paths reuse the existing dock instead of hiding it.
     return False
-
-
-def _workflow_widgets():
-    if not QtWidgets:
-        return []
-    app = QtWidgets.QApplication.instance()
-    if not app:
-        return []
-    widgets = []
-    for widget in app.allWidgets():
-        try:
-            if widget.objectName() in (WINDOW_OBJECT_NAME, DOCK_HOST_OBJECT_NAME, WORKSPACE_CONTROL_NAME, LEGACY_WORKSPACE_CONTROL_NAME):
-                widgets.append(widget)
-        except Exception:
-            pass
-    return widgets
-
-
-def _widget_is_ancestor(possible_ancestor, widget):
-    walker = widget
-    while walker is not None:
-        if walker is possible_ancestor:
-            return True
-        try:
-            walker = walker.parentWidget()
-        except Exception:
-            return False
-    return False
-
-
-def _cleanup_duplicate_workflow_widgets(keep_widget=None):
-    for widget in _workflow_widgets():
-        if not _qt_object_valid(widget):
-            continue
-        if keep_widget is not None and widget is keep_widget:
-            continue
-        if keep_widget is not None and _widget_is_ancestor(widget, keep_widget):
-            continue
-        try:
-            widget.hide()
-        except Exception:
-            pass
-
-
-def _ensure_single_workflow_widget(keep_widget=None):
-    if not QtWidgets:
-        return
-    _process_qt_events()
-    _cleanup_duplicate_workflow_widgets(keep_widget=keep_widget)
-    _process_qt_events()
 
 
 def _close_existing_window():
@@ -4606,6 +4566,7 @@ QComboBox[aminateComboAffordance="true"] QAbstractItemView {
             self.onion_page, self.onion_tab = self._make_scroll_tab()
             self.rotation_page, self.rotation_tab = self._make_scroll_tab()
             self.skin_page, self.skin_tab = self._make_scroll_tab()
+            self.retop_page, self.retop_tab = self._make_scroll_tab()
             self.root_motion_page, self.root_motion_tab = self._make_scroll_tab()
             self.rig_scale_page, self.rig_scale_tab = self._make_scroll_tab()
             self.video_page, self.video_tab = self._make_scroll_tab()
@@ -4636,6 +4597,7 @@ QComboBox[aminateComboAffordance="true"] QAbstractItemView {
             self.tab_widget.addTab(self.onion_tab, TAB_ONION)
             self.tab_widget.addTab(self.rotation_tab, TAB_ROTATION)
             self.tab_widget.addTab(self.skin_tab, TAB_SKIN)
+            self.tab_widget.addTab(self.retop_tab, TAB_RETOP)
             self.tab_widget.addTab(self.root_motion_tab, TAB_ROOT_MOTION)
             self.tab_widget.addTab(self.rig_scale_tab, TAB_RIG_SCALE)
             self.tab_widget.addTab(self.video_tab, TAB_VIDEO)
@@ -4677,6 +4639,7 @@ QComboBox[aminateComboAffordance="true"] QAbstractItemView {
                 TAB_ONION: self._build_onion_tab,
                 TAB_ROTATION: self._build_rotation_tab,
                 TAB_SKIN: self._build_skin_tab,
+                TAB_RETOP: self._build_retop_tab,
                 TAB_ROOT_MOTION: self._build_root_motion_tab,
                 TAB_RIG_SCALE: self._build_rig_scale_tab,
                 TAB_VIDEO: self._build_video_tab,
@@ -5487,6 +5450,14 @@ QComboBox[aminateComboAffordance="true"] QAbstractItemView {
             layout.addWidget(self.skin_transfer_panel, 0)
             import maya_aminate_ui
             maya_aminate_ui.apply_extra(self, 'skin_tasks', locals())
+
+        def _build_retop_tab(self):
+            import maya_retop_tool
+
+            layout = QtWidgets.QVBoxLayout(self.retop_page)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.addWidget(self._build_tab_intro(TAB_RETOP))
+            layout.addWidget(maya_retop_tool.build_panel(self.retop_page), 1)
 
         def _build_root_motion_tab(self):
             layout = QtWidgets.QVBoxLayout(self.root_motion_page)
@@ -6504,6 +6475,8 @@ def launch_maya_dynamic_parent_pivot(dock=True, initial_tab="quick_start"):
         raise RuntimeError("PySide is not available in this Maya session.")
     if _MAYA_EXIT_STARTED:
         raise RuntimeError("Maya is closing. Open Aminate after Maya restarts.")
+    from maya_aminate_ui import require_widget_thread
+    require_widget_thread()
     _install_maya_exit_hook()
     # Old saved shelf buttons and old verifiers passed dock=False. Keep the
     # argument for compatibility, but permanently normalize the main panel to
@@ -6537,11 +6510,12 @@ def launch_maya_dynamic_parent_pivot(dock=True, initial_tab="quick_start"):
             if hasattr(GLOBAL_WINDOW, "_set_initial_tab"):
                 GLOBAL_WINDOW._set_initial_tab(initial_tab)
             return GLOBAL_WINDOW
-        except Exception:
-            pass
-    _close_existing_window()
-    app = QtWidgets.QApplication.instance()
-    _process_qt_events()
+        except Exception as exc:
+            _warning("Could not reopen the retained Aminate workspace: {0}".format(exc))
+            if _qt_object_valid(GLOBAL_WINDOW):
+                return GLOBAL_WINDOW
+    # GLOBAL_WINDOW tracks the panel we own. Scanning all QApplication
+    # widgets creates Python wrappers for unrelated native Maya controls.
     GLOBAL_CONTROLLER = AminateController()
     GLOBAL_WINDOW = AminateWindow(GLOBAL_CONTROLLER, parent=_maya_main_window(), initial_tab=initial_tab)
     GLOBAL_DOCK_HOST = None
@@ -6577,7 +6551,6 @@ def launch_maya_dynamic_parent_pivot(dock=True, initial_tab="quick_start"):
     elif not success:
         _warning(_message)
         _process_qt_events()
-    _ensure_single_workflow_widget(keep_widget=GLOBAL_WINDOW)
     return GLOBAL_WINDOW
 
 

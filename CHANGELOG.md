@@ -1,5 +1,11 @@
 # Changelog
 
+## Version 0.3.18
+
+- Added a dedicated Retop Tool tab with automatic QuadriFlow and guided Instant Meshes workflows.
+- Added an offline Retop Tool lesson.
+- Added imported-rig reference conversion with shot animation and animation layer preservation.
+
 ## Version 0.3.17
 
 - Transfer matched animated custom channels, such as facial sliders, when enabled.

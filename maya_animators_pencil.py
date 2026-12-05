@@ -323,7 +323,9 @@ def _model_panel_qt_widget(panel_name):
 
 
 def _model_panel_viewport_widget(panel_name):
-    """Return the largest visible QmayaGLWidget owned by a model panel."""
+    """Return the visible drawing widget owned by a single Maya model panel."""
+    if not (MAYA_AVAILABLE and omui and shiboken and panel_name):
+        return None
     root = _model_panel_qt_widget(panel_name)
     if _qt_object_valid(root):
         try:
@@ -341,41 +343,18 @@ def _model_panel_viewport_widget(panel_name):
         except Exception:
             pass
 
-    # Maya can keep stale MQtUtil wrappers after a named panel-layout change.
-    # Fall back to the live Qt widget tree and require the requested modelPanel
-    # objectName in the viewport widget's valid ancestor chain.
-    app = QtWidgets.QApplication.instance()
-    if app is None:
-        return None
-    candidates = []
+    # A layout change can leave the panel's MQtUtil control stale. Maya's
+    # named M3dView still resolves its drawing region without scanning Qt.
     try:
-        all_widgets = list(QtWidgets.QApplication.allWidgets())
+        view = omui.M3dView()
+        omui.M3dView.getM3dViewFromModelPanel(panel_name, view)
+        pointer = view.widget()
+        widget = shiboken.wrapInstance(int(pointer), QtWidgets.QWidget) if pointer else None
+        if _qt_object_valid(widget) and widget.isVisible():
+            return widget
     except Exception:
-        all_widgets = []
-    for widget in all_widgets:
-        if not _qt_object_valid(widget):
-            continue
-        try:
-            if not widget.isVisible() or widget.metaObject().className() != "QmayaGLWidget":
-                continue
-        except Exception:
-            continue
-        owner = widget
-        owns_requested_panel = False
-        while _qt_object_valid(owner):
-            try:
-                if str(owner.objectName() or "") == str(panel_name):
-                    owns_requested_panel = True
-                    break
-                owner = owner.parentWidget()
-            except Exception:
-                owner = None
-        if owns_requested_panel and _qt_object_valid(widget):
-            candidates.append(widget)
-    if not candidates:
-        return None
-    candidate = max(candidates, key=lambda child: child.width() * child.height())
-    return candidate if _qt_object_valid(candidate) else None
+        pass
+    return None
 
 
 def _qt_event_type(name):

@@ -55,7 +55,7 @@ Switches supported control chains between IK and FK at the current frame. Detect
 
 ### Controls Retargeter (Face and Body)
 
-Pairs source and target controls for body or face retargeting. It supports loading selections, pair-by-order, flexible auto-map by name, direct channel-value transfer by default, explicit maintain-offset behavior, baking, and reduction back to source keyframes.
+Pair source and target controls by order or name, then transfer animation between corresponding local translation and rotation channels. For facial sliders, turn on **Include custom channels** to transfer animated numeric attributes with matching names and types. Discrete switches, locked or driven target channels, and targets with animation layers are left alone. Source layers are evaluated together, with extra frame samples when their weights change. You can cancel while Aminate reads the animation, or use Maya Undo after the transfer finishes.
 
 ### Control Picker
 

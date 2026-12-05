@@ -9,11 +9,21 @@ except ImportError:
     from PySide2 import QtCore, QtWidgets
 
 
+def require_widget_thread():
+    """Reject widget entry before Qt can abort a headless or closing worker."""
+    app = QtWidgets.QApplication.instance()
+    if not isinstance(app, QtWidgets.QApplication) or QtCore.QCoreApplication.closingDown():
+        raise RuntimeError("Open this control in an active Maya GUI session.")
+    if QtCore.QThread.currentThread() != app.thread():
+        raise RuntimeError("Open this control on Maya's main GUI thread.")
+
+
 class OperationProgress(QtWidgets.QDialog):
     """Show actual work without starting a nested Maya event loop."""
 
     @classmethod
     def for_operation(cls, owner, title, initial_message, cancellable=False):
+        require_widget_thread()
         dialog = getattr(owner, "_aminate_operation_progress", None)
         if dialog is None:
             dialog = owner._aminate_operation_progress = cls(owner, title)

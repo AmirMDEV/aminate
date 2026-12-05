@@ -18,6 +18,7 @@ import tempfile
 import time
 
 import maya_skinning_cleanup as skin_cleanup
+import maya_youtube_sync
 
 try:
     import maya.cmds as cmds
@@ -1679,6 +1680,10 @@ if QtWidgets:
             )
             intro.setWordWrap(True)
             main_layout.addWidget(intro)
+
+            if MAYA_AVAILABLE:
+                self.youtube_sync = maya_youtube_sync.YouTubeSyncWidget(cmds, _scene_fps, parent=content)
+                main_layout.addWidget(self.youtube_sync)
 
             source_group = QtWidgets.QGroupBox("Source")
             source_layout = QtWidgets.QVBoxLayout(source_group)

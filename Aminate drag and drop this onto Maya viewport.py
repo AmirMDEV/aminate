@@ -2,14 +2,26 @@ from __future__ import absolute_import, division, print_function
 
 import json
 import os
+from pathlib import Path
+import re
 import shutil
 import sys
+import tempfile
 import traceback
 
 
 PACKAGE_FOLDER_NAME = "Aminate"
 PAYLOAD_DIR_NAME = "aminate_package"
 DEFAULT_MANIFEST_FILE_NAME = "manifest.json"
+RETOPOLOGY_PLUGIN_FILE = "aminateRetopologySurface.py"
+_RETOPOLOGY_MODULE_FILE = "AminateRetopology.mod"
+_RETOPOLOGY_MODULE_HEADER = b"# Managed by the Aminate installer.\n"
+_RETOPOLOGY_MODULE_RECORD = b"+ AminateRetopology %s ../scripts/Aminate\nplug-ins: .\nPYTHONPATH+:=.\n"
+_RETOPOLOGY_MODULE_PATTERN = re.compile(
+    re.escape(_RETOPOLOGY_MODULE_HEADER + _RETOPOLOGY_MODULE_RECORD).replace(
+        b"%s", rb"[0-9]+\.[0-9]+\.[0-9]+"
+    )
+)
 DEFAULT_RUNTIME_FILES = [
     "maya_control_rig_modules.py",
     "aminate_skeleton_map.py",
@@ -43,6 +55,7 @@ DEFAULT_RUNTIME_FILES = [
     "maya_history_timeline.py",
     "maya_onion_skin.py",
     "maya_reference_manager.py",
+    "maya_rig_reference_conversion.py",
     "maya_rig_scale_export.py",
     "maya_rig_scale_setup.py",
     "maya_root_motion.py",
@@ -51,6 +64,69 @@ DEFAULT_RUNTIME_FILES = [
     "maya_shelf_utils.py",
     "maya_skin_transfer.py",
     "maya_skinning_cleanup.py",
+    "maya_guided_quadrangulation.py",
+    "maya_retop_tool.py",
+    "aminate_quadriflow_worker.py",
+    "maya_retopology_uv.py",
+    "maya_retopology_materials.py",
+    "maya_retopology_quad_recovery.py",
+    "maya_retopology_deformation.py",
+    "maya_retopology_disk_patch.py",
+    "maya_retopology_corridor.py",
+    "maya_retopology_fixed_diagonals.py",
+    "aminateRetopologySurface.py",
+    "maya_retopology_indexed_surface.py",
+    "maya_retopology_global.py",
+    "maya_retopology_quadwild.py",
+    "maya_retopology_global_bake.py",
+    "maya_retopology_global_flow.py",
+    "maya_retopology_global_fit.py",
+    "maya_retopology_exact_guide_sheet.py",
+    "maya_retopology_pose_band.py",
+    "maya_retopology_pose_band_adapter.py",
+    "maya_retopology_pose_owner_refit.py",
+    "maya_retopology_animation_samples.py",
+    "maya_retopology_global_flat.py",
+    "maya_retopology_chart_lattice.py",
+    "maya_retopology_repaired_seams.py",
+    "maya_retopology_affine_uv_certificate.py",
+    "maya_retopology_certified_contacts.py",
+    "maya_retopology_coincident_knots.py",
+    "maya_retopology_native_split_repair.py",
+    "maya_retopology_indexed_strips.py",
+    "maya_retopology_indexed_strips_native.py",
+    "maya_retopology_exact_mixed_sheets.py",
+    "maya_retopology_exact_mixed_sheets_native.py",
+    "maya_retopology_exact_flow_rebalance.py",
+    "maya_retopology_indexed_ring_refinement.py",
+    "maya_retopology_indexed_sparse_corridor.py",
+    "maya_retopology_uv_contour.py",
+    "maya_retopology_exact_band.py",
+    "maya_retopology_authored_transition.py",
+    "maya_retopology_authored_transition_attrs.py",
+    "maya_retopology_authored_transition_native.py",
+    "maya_retopology_global_transfer.py",
+    "maya_retopology_verified_projection.py",
+    "maya_retopology_regional_rebuild.py",
+    "maya_retopology_review.py",
+    "maya_retopology_preservation.py",
+    "maya_retopology_refinement_validation.py",
+    "maya_retopology_sector_layout.py",
+    "maya_retopology_sector_surface.py",
+    "maya_retopology_sector_validation.py",
+    "maya_retopology_triangle_refinement.py",
+    "maya_retopology_feature_guides.py",
+    "maya_retopology_mixed_feature_flow.py",
+    "maya_retopology_native_subdivision.py",
+    "maya_retopology_local_patch.py",
+    "maya_retopology_patch_validation.py",
+    "maya_retopology_uv_accuracy.py",
+    "maya_retopology_uv_validation.py",
+    "maya_quad_texture_review.py",
+    "aminate_bend_mesh.py",
+    "aminate_mouth_retopology.py",
+    "aminate_tapered_retopology.py",
+    "aminate_tube_retopology.py",
     "maya_smear_frames.py",
     "maya_surface_contact.py",
     "maya_timeline_notes.py",
@@ -58,6 +134,7 @@ DEFAULT_RUNTIME_FILES = [
     "maya_universal_ikfk_switcher.py",
     "maya_ikfk_matching.py",
     "maya_video_reference_tool.py",
+    "maya_youtube_sync.py",
     "combine_freeze_pivot_icon.png",
     "game_animation_mode_icon.png",
     "aminate_icon.png",
@@ -205,6 +282,7 @@ def _load_manifest(source_root):
         try:
             from aminate_package_manifest import (
                 MANIFEST_FILE_NAME as package_manifest_file_name,
+                RELEASE_TAG,
                 RELEASE_VERSION_LABEL,
                 RUNTIME_FILES,
                 STATIC_DIRS,
@@ -212,6 +290,7 @@ def _load_manifest(source_root):
             return {
                 "package_name": PACKAGE_FOLDER_NAME,
                 "version": RELEASE_VERSION_LABEL,
+                "release_tag": RELEASE_TAG,
                 "runtime_files": list(RUNTIME_FILES),
                 "static_dirs": list(STATIC_DIRS),
                 "manifest_file_name": package_manifest_file_name,
@@ -297,6 +376,61 @@ def _copy_installer_files(source_root, destination_root, manifest):
             shutil.copy2(source_path, destination_path)
 
 
+def _read_retopology_module(path):
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise RuntimeError("Aminate will not replace the unrelated module at {0}.".format(path))
+    try:
+        content = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    if not _RETOPOLOGY_MODULE_PATTERN.fullmatch(content.replace(b"\r\n", b"\n")):
+        raise RuntimeError("Aminate will not replace the unrelated module at {0}.".format(path))
+    return content
+
+
+def _install_retopology_module(destination_root, release_tag, *, check_only=False):
+    """Make the installed plug-in discoverable before Maya opens a saved scene."""
+    root = Path(os.path.abspath(destination_root))
+    if root.name != PACKAGE_FOLDER_NAME or root.parent.name != "scripts":
+        raise ValueError("The Retopology module requires Maya's scripts/Aminate install folder.")
+    version = re.fullmatch(r"v([0-9]+\.[0-9]+\.[0-9]+)(?:-[A-Za-z0-9.-]+)?", release_tag or "")
+    if not version:
+        raise ValueError("The Retopology module requires the package's versioned release tag.")
+    expected = _RETOPOLOGY_MODULE_HEADER + _RETOPOLOGY_MODULE_RECORD % version[1].encode("ascii")
+    target = root.parent.parent / "modules" / _RETOPOLOGY_MODULE_FILE
+    previous = _read_retopology_module(target)
+    if check_only:
+        return str(target)
+    if not (root / RETOPOLOGY_PLUGIN_FILE).is_file():
+        raise RuntimeError("Installed Retopology plug-in missing from {0}.".format(root))
+    if previous == expected:
+        return str(target)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Stage outside Maya's module search directories. A first install never
+    # replaces a file that appeared after the ownership check.
+    with tempfile.NamedTemporaryFile(prefix=".aminate-retopology-", dir=target.parent.parent,
+                                     delete=False) as temporary:
+        staged = Path(temporary.name)
+        try:
+            temporary.write(expected)
+            temporary.close()
+            if _read_retopology_module(target) != previous:
+                raise RuntimeError("The Retopology module changed during its install.")
+            if previous is None:
+                if os.name == "nt":
+                    os.rename(staged, target)  # Windows rename refuses an existing destination.
+                else:
+                    os.link(staged, target)
+            else:
+                os.replace(staged, target)
+            if _read_retopology_module(target) != expected:
+                raise RuntimeError("The Retopology module failed installed readback.")
+        finally:
+            staged.unlink(missing_ok=True)
+    return str(target)
+
+
 def install_aminate_from_dragdrop():
     cmds = _maya_api()
     source_root = _source_root()
@@ -304,9 +438,14 @@ def install_aminate_from_dragdrop():
     runtime_files = manifest.get("runtime_files") or list(DEFAULT_RUNTIME_FILES)
     static_dirs = manifest.get("static_dirs") or list(DEFAULT_STATIC_DIRS)
     destination_root = _install_root(cmds)
+    has_retopology_plugin = RETOPOLOGY_PLUGIN_FILE in runtime_files
+    if has_retopology_plugin:
+        _install_retopology_module(destination_root, manifest.get("release_tag"), check_only=True)
     _copy_runtime_files(source_root, destination_root, runtime_files)
     _copy_static_dirs(source_root, destination_root, static_dirs)
     _copy_installer_files(source_root, destination_root, manifest)
+    module_path = (_install_retopology_module(destination_root, manifest.get("release_tag"))
+                   if has_retopology_plugin else None)
 
     while destination_root in sys.path:
         sys.path.remove(destination_root)
@@ -340,6 +479,7 @@ def install_aminate_from_dragdrop():
         "version": version,
         "window_title": window.windowTitle() if window else "",
         "restart_required": restart_required,
+        "retopology_module": module_path,
     }
 
 
@@ -361,9 +501,12 @@ def onMayaDroppedPythonFile(*_args):
 
 
 if __name__ == "__main__":
-    try:
-        result = install_aminate_from_dragdrop()
-        print("AMINATE_DRAGDROP_INSTALL: {0}".format(json.dumps(result, sort_keys=True)))
-    except Exception:
-        traceback.print_exc()
-        raise
+    if len(sys.argv) == 4 and sys.argv[1] in ("--check-retopology-module", "--install-retopology-module"):
+        print(_install_retopology_module(sys.argv[2], sys.argv[3], check_only=sys.argv[1].startswith("--check")))
+    else:
+        try:
+            result = install_aminate_from_dragdrop()
+            print("AMINATE_DRAGDROP_INSTALL: {0}".format(json.dumps(result, sort_keys=True)))
+        except Exception:
+            traceback.print_exc()
+            raise

@@ -737,6 +737,15 @@ if QtWidgets:
             package_layout.addLayout(action_row)
             layout.addWidget(package_group)
 
+            rig_group = QtWidgets.QGroupBox("Reference an Imported Rig")
+            rig_layout = QtWidgets.QVBoxLayout(rig_group)
+            rig_help = QtWidgets.QLabel("Select the imported rig's root group. Its animation and layers stay in the shot.")
+            rig_help.setWordWrap(True)
+            rig_layout.addWidget(rig_help)
+            self.reference_rig_button = QtWidgets.QPushButton("Convert Selected Rig to Reference")
+            rig_layout.addWidget(self.reference_rig_button)
+            layout.addWidget(rig_group)
+
             cleanup_group = QtWidgets.QGroupBox("Scene Cleanup")
             cleanup_layout = QtWidgets.QVBoxLayout(cleanup_group)
             cleanup_layout.setContentsMargins(8, 8, 8, 8)
@@ -779,6 +788,7 @@ if QtWidgets:
             self.package_button.clicked.connect(self.package_scene)
             self.open_folder_button.clicked.connect(self.open_package_folder)
             self.browse_button.clicked.connect(self.pick_output_folder)
+            self.reference_rig_button.clicked.connect(self.reference_selected_rig)
             self.scan_unknown_button.clicked.connect(self.scan_unknown_data)
             self.clean_unknown_button.clicked.connect(self.clean_unknown_data)
             for option in (self.references_box, self.external_box):
@@ -807,6 +817,34 @@ if QtWidgets:
             folder_path = QtWidgets.QFileDialog.getExistingDirectory(self, "Choose package output folder", start_dir)
             if folder_path:
                 self.output_path.setText(folder_path)
+
+        def reference_selected_rig(self):
+            selected = cmds.ls(selection=True, long=True, type='transform') or []
+            if len(selected) != 1:
+                self._set_status('Select one rig root group.', False)
+                return
+            path, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self, 'Save referenced rig', self.output_path.text(),
+                'Maya ASCII (*.ma);;Maya Binary (*.mb)')
+            if not path:
+                return
+            if not path.lower().endswith(('.ma', '.mb')):
+                path += '.ma'
+            stem = os.path.splitext(path)[0] + '_shot_recovery'
+            extension = '.mb' if (cmds.file(query=True, type=True) or ['mayaAscii'])[0] == 'mayaBinary' else '.ma'
+            checkpoint = stem + extension
+            counter = 1
+            while os.path.exists(checkpoint):
+                checkpoint = '{}_{}{}'.format(stem, counter, extension)
+                counter += 1
+            try:
+                import maya_rig_reference_conversion
+                result = maya_rig_reference_conversion.convert_rig(selected[0], path, checkpoint)
+            except Exception as exc:
+                self._set_status('Conversion failed: {}'.format(exc), False)
+                return
+            self.refresh_files()
+            self._set_status('Referenced rig created. Recovery scene: {}'.format(result['checkpoint']), True)
 
         def refresh_files(self):
             self.files_table.setRowCount(0)
