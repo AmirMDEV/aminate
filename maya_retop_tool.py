@@ -2,7 +2,6 @@
 
 from collections import Counter
 from math import isfinite
-import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -78,35 +77,61 @@ def read_quad_obj(filename):
     return points, faces
 
 
+def create_mesh(name, points, counts, indices):
+    result = cmds.createNode("transform", name=name, skipSelect=True)
+    try:
+        parents = om.MSelectionList()
+        parents.add(result)
+        shape = om.MFnMesh().create(
+            points, counts, indices, parent=parents.getDependNode(0),
+        )
+        cmds.sets(om.MFnDagNode(shape).fullPathName(), edit=True, forceElement="initialShadingGroup")
+    except Exception:
+        cmds.delete(result)
+        raise
+    return result
+
+
 def import_quad_obj(filename, name):
     points, faces = read_quad_obj(filename)
     cmds.undoInfo(openChunk=True, chunkName="Retop Tool")
     try:
-        result = cmds.createNode("transform", name=name)
-        parents = om.MSelectionList()
-        parents.add(result)
-        try:
-            shape = om.MFnMesh().create(
-                [om.MPoint(*point) for point in points], [4] * len(faces),
-                [index for face in faces for index in face], parent=parents.getDependNode(0),
-            )
-            path = om.MFnDagNode(shape).fullPathName()
-            cmds.sets(path, edit=True, forceElement="initialShadingGroup")
-            cmds.select(result, replace=True)
-        except Exception:
-            cmds.delete(result)
-            raise
+        result = create_mesh(name, [om.MPoint(*point) for point in points],
+                             [4] * len(faces), [index for face in faces for index in face])
+        cmds.select(result, replace=True)
     finally:
         cmds.undoInfo(closeChunk=True)
     return len(faces)
 
 
-def blender_executable():
-    found = shutil.which("blender")
-    if found:
-        return found
-    root = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Blender Foundation"
-    return str(next(iter(sorted(root.glob("Blender */blender.exe"), reverse=True)), ""))
+def run_instant_retop(target):
+    mesh = selected_mesh()
+    validate_input(mesh)
+    name = mesh.name().rsplit("|", 1)[-1].rsplit(":", 1)[-1]
+    selection = om.MGlobal.getActiveSelectionList()
+    cmds.undoInfo(openChunk=True, chunkName="Instant Retop")
+    try:
+        _, indices = mesh.getTriangles()
+        result = create_mesh(name + "_instantRetop", mesh.getPoints(om.MSpace.kWorld),
+                             [3] * (len(indices) // 3), indices)
+        try:
+            cmds.polyRetopo(
+                result, constructionHistory=True, replaceOriginal=True,
+                targetFaceCount=target, targetFaceCountTolerance=20,
+                preserveHardEdges=False, preprocessMesh=True,
+            )
+            cmds.delete(result, constructionHistory=True)
+            cmds.select(result, replace=True)
+            counts, _ = selected_mesh().getVertices()
+            if not len(counts) or set(counts) != {4}:
+                raise ValueError("Maya did not produce an all-quad mesh.")
+            return len(counts)
+        except Exception:
+            cmds.delete(result)
+            om.MGlobal.setActiveSelectionList(selection)
+            raise
+    finally:
+        cmds.undoInfo(closeChunk=True)
 
 
 def instant_meshes_executable():
@@ -124,26 +149,16 @@ def instant_meshes_executable():
     return shutil.which("Instant Meshes") or shutil.which("instant-meshes") or ""
 
 
-def quad_arguments(source, output, target):
-    return ["--background", "--factory-startup", "--python-exit-code", "1", "--python",
-            str(Path(__file__).with_name("aminate_quadriflow_worker.py")), "--",
-            str(source), str(output), str(target)]
-
-
 class RetopPanel(QtWidgets.QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.setObjectName("aminateRetopTool")
-        self.job = None
         self.guided_job = None
-        self.process = QtCore.QProcess(self)
-        self.process.finished.connect(self.finish_auto)
-        self.process.errorOccurred.connect(self.process_error)
         layout = QtWidgets.QVBoxLayout(self)
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
 
-        automatic, form = self.group("Instant Retop · QuadriFlow")
+        automatic, form = self.group("Instant Retop · Maya")
         self.target = QtWidgets.QSpinBox()
         self.target.setRange(16, 500000)
         self.target.setValue(5000)
@@ -205,41 +220,18 @@ class RetopPanel(QtWidgets.QWidget):
             raise ValueError("The original mesh is no longer in the scene.")
 
     def run_auto(self):
-        if self.job:
+        if not self.auto_button.isEnabled():
             return
+        self.auto_button.setEnabled(False)
         try:
-            work, source, name, uuid = self.prepare()
-            executable = self.executable("blender", "Blender", blender_executable())
-            if not executable:
-                return
-            output = source.with_name("result.obj")
-            self.job = (work, output, name, uuid)
-            self.auto_button.setEnabled(False)
-            self.status.setText("QuadriFlow is running…")
-            self.process.start(executable, quad_arguments(source, output, self.target.value()))
-        except (OSError, ValueError, RuntimeError) as exc:
-            self.status.setText(str(exc))
-
-    def process_error(self, error):
-        if error == QtCore.QProcess.ProcessError.FailedToStart:
-            self.job = None
-            self.auto_button.setEnabled(True)
-            self.status.setText(self.process.errorString())
-
-    def finish_auto(self, code, exit_status):
-        job, self.job = self.job, None
-        self.auto_button.setEnabled(True)
-        if not job:
-            return
-        try:
-            _, output, name, uuid = job
-            if code or exit_status != QtCore.QProcess.ExitStatus.NormalExit or not output.is_file():
-                raise ValueError("QuadriFlow could not remesh this input. Check for non-manifold edges and inconsistent normals.")
-            self.require_source(uuid)
-            count = import_quad_obj(output, name + "_instantRetop")
+            self.status.setText("Maya is remeshing…")
+            self.status.repaint()
+            count = run_instant_retop(self.target.value())
             self.status.setText(f"Created a separate mesh with {count:,} quads.")
-        except (OSError, ValueError, RuntimeError) as exc:
+        except (ValueError, RuntimeError) as exc:
             self.status.setText(str(exc))
+        finally:
+            self.auto_button.setEnabled(True)
 
     def open_guided(self):
         try:

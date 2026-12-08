@@ -66,7 +66,6 @@ DEFAULT_RUNTIME_FILES = [
     "maya_skinning_cleanup.py",
     "maya_guided_quadrangulation.py",
     "maya_retop_tool.py",
-    "aminate_quadriflow_worker.py",
     "maya_retopology_uv.py",
     "maya_retopology_materials.py",
     "maya_retopology_quad_recovery.py",

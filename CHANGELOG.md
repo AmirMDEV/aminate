@@ -2,7 +2,7 @@
 
 ## Version 0.3.18
 
-- Added a dedicated Retop Tool tab with automatic QuadriFlow and guided Instant Meshes workflows.
+- Added a dedicated Retop Tool tab with Maya-native automatic retopology and guided Instant Meshes workflows.
 - Added an offline Retop Tool lesson.
 - Added imported-rig reference conversion with shot animation and animation layer preservation.
 
