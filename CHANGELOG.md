@@ -3,6 +3,8 @@
 ## Version 0.3.18
 
 - Added a dedicated Retop Tool tab with Maya-native automatic retopology and guided Instant Meshes workflows.
+- See progress as Instant Retop remeshes and transfers UVs, materials and texture assignments. It also keeps pivots and preserves hard edges where possible.
+- Select an edge loop or face loop from one selected edge.
 - Added an offline Retop Tool lesson.
 - Added imported-rig reference conversion with shot animation and animation layer preservation.
 

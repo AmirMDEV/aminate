@@ -6,7 +6,7 @@
 
 Aminate 0.3.18 is the current public release for Maya 2026.
 
-- **Retop Tool** has its own tab. Use **Instant Retop** directly inside Maya or **Guided Retop** with Instant Meshes. Both workflows create a separate quad mesh for review.
+- **Retop Tool** has its own tab. Use **Instant Retop** directly inside Maya or **Guided Retop** with Instant Meshes. Both workflows create a separate quad mesh. Instant Retop shows progress, keeps pivots, and carries hard edges, UVs, materials and texture assignments where possible. To select an edge loop or face loop, select one edge and use the matching button in Retop Tool.
 - **Reference Manager** can convert an imported rig into a reference while preserving shot animation and animation layers.
 
 - **Controls Retargeter:** enable **Include custom channels** to transfer matched facial sliders and other animated numeric channels. Retarget animation with changing layer and group weights, including fractional frames. Cancel while Maya reads the source, or undo the completed transfer in one step.
