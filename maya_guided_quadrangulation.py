@@ -565,20 +565,48 @@ def _clear_zone_overlay(handle):
         modifier.doIt()
 
 
-def verified_face_loop(shape, loop, excluded=()):
-    """Find a one-quad-wide strip next to a closed edge loop."""
+def _ordered_open_edges(mesh, edges):
+    incident = defaultdict(list)
+    for edge in edges:
+        a, b = mesh.getEdgeVertices(edge)
+        incident[a].append((edge, b))
+        incident[b].append((edge, a))
+    tips = [vertex for vertex, links in incident.items() if len(links) == 1]
+    if len(tips) != 2 or any(len(links) > 2 for links in incident.values()):
+        return (), None
+    ordered = []
+    vertex, previous_edge = min(tips), None
+    for _ in edges:
+        following = [(edge, other) for edge, other in incident[vertex] if edge != previous_edge]
+        if len(following) != 1:
+            return (), None
+        previous_edge, vertex = following[0]
+        ordered.append(previous_edge)
+    if vertex != max(tips):
+        return (), None
+    return tuple(ordered), min(tips)
+
+
+def verified_face_loop(shape, loop, excluded=(), *, allow_open=False):
+    """Find a one-quad-wide strip next to a closed loop or an allowed open chain."""
     mesh = _mesh(shape)
     cycles = _cycles(mesh, loop)
-    if len(cycles) != 1:
+    closed = len(cycles) == 1
+    if closed:
+        path = cycles[0]
+        first_edge, second_edge = path[:2]
+        a, b = mesh.getEdgeVertices(first_edge)
+        start = b if a in mesh.getEdgeVertices(second_edge) else a
+    elif allow_open:
+        path, start = _ordered_open_edges(mesh, loop)
+        if not path:
+            return ()
+    else:
         return ()
-    cycle = cycles[0]
     edge_iter = om.MItMeshEdge(mesh.getPath())
     polygon_iter = om.MItMeshPolygon(mesh.getPath())
-    first_edge, second_edge = cycle[:2]
-    a, b = mesh.getEdgeVertices(first_edge)
-    start = b if a in mesh.getEdgeVertices(second_edge) else a
     sides = [[], []]
-    for edge_index in cycle:
+    for edge_index in path:
         a, b = mesh.getEdgeVertices(edge_index)
         end = b if a == start else a
         edge_iter.setIndex(edge_index)
@@ -590,20 +618,26 @@ def verified_face_loop(shape, loop, excluded=()):
             polygon_iter.setIndex(face)
             edges = tuple(polygon_iter.getEdges())
             edge_offset = edges.index(edge_index)
-            # Opposite edges continue across a quad. Neighbours must share one of them.
+            # The edges at either end of the guide segment join neighbouring quads.
             cross_edges = {edges[(edge_offset - 1) % 4], edges[(edge_offset + 1) % 4]}
             sides[side].append((face, cross_edges))
         start = end
     for side in sides:
         faces = tuple(face for face, _ in side)
-        if len(set(faces)) != len(cycle) or len(faces) != len(cycle) or set(faces).intersection(excluded):
+        if len(set(faces)) != len(path) or len(faces) != len(path) or set(faces).intersection(excluded):
             continue
-        shared = [edges & following for (_, edges), (_, following) in zip(side, side[1:] + side[:1])]
-        if any(len(pair) != 1 for pair in shared) or len(set.union(*shared)) != len(faces):
+        successors = side[1:] + side[:1] if closed else side[1:]
+        shared = [edges & following for (_, edges), (_, following) in zip(side, successors)]
+        if any(len(pair) != 1 for pair in shared) or len(set().union(*shared)) != len(shared):
             continue
-        band = _bend_zone(shape, set(faces), allow_rough=True)
-        if band.boundaries and any(set(border) == set(cycle) for border in band.boundaries):
-            return faces
+        if closed:
+            band = _bend_zone(shape, set(faces), allow_rough=True)
+            if band.boundaries and any(set(border) == set(path) for border in band.boundaries):
+                return faces
+        else:
+            vertices = {vertex for face in faces for vertex in mesh.getPolygonVertices(face)}
+            if len(vertices) == 2 * (len(path) + 1):
+                return faces
     return ()
 
 

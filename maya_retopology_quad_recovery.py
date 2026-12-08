@@ -318,6 +318,66 @@ def recover_quad_copy(source, name, *, checkpoint=None):
                           smoothing, creases, materials, evidence, checkpoint=checkpoint)
 
 
+def recover_open_guide_pairs(source, name, guide_pairs, checkpoint):
+    """Rejoin compatible coplanar triangles before subdividing an open guide."""
+    from maya.api import OpenMaya as om
+    import maya_guided_quadrangulation as guided
+
+    if any(source.isNormalLocked(i) for i in range(source.numNormals)):
+        return None
+    faces = [tuple(source.getPolygonVertices(i)) for i in range(source.numPolygons)]
+    if {len(face) for face in faces} != {3}:
+        return None
+    points = [tuple(p)[:3] for p in source.getPoints(om.MSpace.kObject)]
+    smoothing, creases = _edge_attributes(source)
+    protected = guide_pairs | creases.keys() | {edge for edge, smooth in smoothing.items() if not smooth}
+    layouts = [list(guided._uv_face_ids(source, uv)) for uv in source.getUVSetNames()]
+    materials = _face_materials(source)
+    incidents = defaultdict(list)
+    for i, face in enumerate(faces):
+        for a, b in zip(face, face[1:] + face[:1]):
+            incidents[_edge(a, b)].append(i)
+    normals = [source.getPolygonNormal(i, om.MSpace.kObject).normal() for i in range(len(faces))]
+    candidates = []
+    guide_vertices = {vertex for edge in guide_pairs for vertex in edge}
+    for edge, adjacent in incidents.items():
+        if len(adjacent) != 2 or edge in protected:
+            continue
+        first, second = adjacent
+        if normals[first] * normals[second] < 1 - 1e-8:
+            continue
+        if not _compatible_corners(faces, materials, layouts, edge, first, second):
+            continue
+        pair = faces[first], faces[second]
+        quad = _pair_boundary(points, edge, pair)
+        if quad is None:
+            continue
+        boundary = {_edge(a, b) for a, b in zip(quad, quad[1:] + quad[:1])}
+        lengths = [dist(points[a], points[b]) for a, b in boundary]
+        priority = (-len(boundary & guide_pairs), -len(set(quad) & guide_vertices),
+                    max(lengths) / min(lengths))
+        candidates.append((priority, first, second, tuple(quad), pair))
+
+    polygons, origins, native, used = [], [], [], set()
+    for _, first, second, quad, pair in sorted(candidates):
+        if first in used or second in used:
+            continue
+        used.update((first, second))
+        polygons.append(quad)
+        native.append(pair)
+        origins.append([(first if v in faces[first] else second, v) for v in quad])
+    if not used:
+        return None
+    for i, face in enumerate(faces):
+        if i not in used:
+            polygons.append(face)
+            native.append((face,))
+            origins.append([(i, v) for v in face])
+    return _verified_copy(source, name, points, faces, polygons, origins, layouts, smoothing, creases,
+                          materials, {"recovered_triangle_pairs": len(used) // 2}, checkpoint=checkpoint,
+                          subdivision_native=native)
+
+
 def _mixed_pairs(points, faces, native_faces, materials, layouts, protected, native_orders, checkpoint=None):
     """Find disjoint paths that pair orphan triangles through adjacent authored quads.
 
@@ -964,7 +1024,7 @@ def _verified_local_copy(source, name, faces, natives, patch, candidate_points, 
 
 def _verified_copy(source, name, object_points, faces, polygons, origins, layouts,
                    smoothing, creases, materials, evidence, *, touched_start=None, checkpoint=None,
-                   verify_patch=None, certified_pair_faces=None):
+                   verify_patch=None, certified_pair_faces=None, subdivision_native=None):
     """Keep the candidate only if Maya retained the same oriented triangles and attributes."""
     import maya.api.OpenMaya as om
     import maya.cmds as cmds
@@ -976,7 +1036,20 @@ def _verified_copy(source, name, object_points, faces, polygons, origins, layout
     try:
         if checkpoint:
             checkpoint("Verifying recovered quad surface and UVs…")
-        output = guided._make_weighted_copy(source, name, object_points, polygons, weights, corner_sources=True)
+        if subdivision_native is None:
+            output = guided._make_weighted_copy(source, name, object_points, polygons, weights, corner_sources=True)
+        else:
+            from maya_retopology_fixed_diagonals import make_fixed_diagonal_copy
+            output = make_fixed_diagonal_copy(source, name, object_points, polygons, weights, subdivision_native,
+                                              checkpoint=checkpoint)
+            if output is None:
+                return None
+            # Fixed diagonals can rotate the corner order. Read back in that order.
+            result = guided._mesh(output)
+            polygons = [tuple(result.getPolygonVertices(i)) for i in range(result.numPolygons)]
+            source_faces = [{v: f for f, v in corners} for corners in origins]
+            origins = [[(by_vertex[v], v) for v in polygon]
+                       for polygon, by_vertex in zip(polygons, source_faces, strict=True)]
         cmds.xform(output, worldSpace=True, matrix=list(source.getPath().inclusiveMatrix()))
         result = guided._mesh(output)
         crease_ids, crease_values = [], []
@@ -1032,6 +1105,9 @@ def _verified_copy(source, name, object_points, faces, polygons, origins, layout
                     if (aliases.setdefault(source_id, output_id) != output_id or
                             reverse_aliases.setdefault(output_id, source_id) != source_id):
                         return None
+        if subdivision_native is not None:
+            output = None
+            return result, evidence
         audit_checkpoint = (lambda: checkpoint("Checking recovered quad quality…")) if checkpoint else None
         problems = {} if touched_start is not None else None
         quality = guided._audit_quad_flow(source, result, problems=problems, checkpoint=audit_checkpoint)

@@ -2,16 +2,16 @@
 
 # Aminate
 
-## Version 0.3.18
+## Version 0.3.19
 
-Aminate 0.3.18 is the current public release for Maya 2026.
+Aminate 0.3.19 is the current public release for Maya 2026.
 
-- **Retop Tool** has its own tab. Use **Instant Retop** directly inside Maya or **Guided Retop** with Instant Meshes. Both workflows create a separate quad mesh. Instant Retop shows progress, keeps pivots, and carries hard edges, UVs, materials and texture assignments where possible. To select an edge loop or face loop, select one edge and use the matching button in Retop Tool.
+- **Retop Tool** has its own tab. Use **Instant Retop** directly inside Maya or **Guided Retop** with marked edge chains or loops inside Maya. Both workflows create a separate quad mesh. Instant Retop shows progress, keeps pivots, and carries hard edges, UVs, materials and texture assignments where possible. To select an edge loop or face loop, select one edge and use the matching button in Retop Tool.
 - **Reference Manager** can convert an imported rig into a reference while preserving shot animation and animation layers.
 
 - **Controls Retargeter:** enable **Include custom channels** to transfer matched facial sliders and other animated numeric channels. Retarget animation with changing layer and group weights, including fractional frames. Cancel while Maya reads the source, or undo the completed transfer in one step.
 
-Download **Aminate_v0.3.18.zip**, extract it, open the **aminate** folder, and drag **Aminate_v0_3_18_drag_this_file_into_Maya.py** into the Maya viewport. The legacy installer remains a fallback. Save and restart Maya after updating an already loaded Aminate session.
+Download **Aminate_v0.3.19.zip**, extract it, open the **aminate** folder, and drag **Aminate_v0_3_19_drag_this_file_into_Maya.py** into the Maya viewport. The legacy installer remains a fallback. Save and restart Maya after updating an already loaded Aminate session.
 
 ### Included from 0.3.16
 
@@ -165,14 +165,14 @@ There are 26 main tools, including Control Rig Builder, Multi-Performer Mocap an
 
 ## Install
 
-1. Download `Aminate_v0.3.18.zip` from the latest release.
+1. Download `Aminate_v0.3.19.zip` from the latest release.
 2. Unzip it.
 3. Open the `aminate` folder inside the extracted folder.
 4. Open Autodesk Maya.
-5. Drag `Aminate_v0_3_18_drag_this_file_into_Maya.py` into the Maya viewport.
+5. Drag `Aminate_v0_3_19_drag_this_file_into_Maya.py` into the Maya viewport.
 6. In a fresh Maya session, Aminate opens after installation.
 7. If Aminate is already open, the installer preserves that session. Restart Maya before reopening Aminate so it loads the update.
-8. Optionally download `Aminate_v0.3.18_offline_tutorial.zip` from the same release, extract it, and double-click `tutorial.html` for the full offline step-by-step guide and FAQ.
+8. Optionally download `Aminate_v0.3.19_offline_tutorial.zip` from the same release, extract it, and double-click `tutorial.html` for the full offline step-by-step guide and FAQ.
 
 ## How To Use
 

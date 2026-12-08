@@ -1,5 +1,11 @@
 # Changelog
 
+## Version 0.3.19
+
+- Run Guided Retop inside Maya using open edge chains or closed loops.
+- Verify continuous quad strips and optionally search for the closest passing quad count.
+- Add Amanda tutorial screenshots and a GIF to the offline tutorial.
+
 ## Version 0.3.18
 
 - Added a dedicated Retop Tool tab with Maya-native automatic retopology and guided Instant Meshes workflows.

@@ -1233,15 +1233,24 @@ window.AMINATE_DOCS = {
       "before": "Select one polygon mesh in Maya and check that its edges are manifold.",
       "steps": [
         "Open Retop Tool from the Aminate tool picker.",
-        "Set the target face count and run Instant Retop, or use Guided Retop to brush edge directions in Instant Meshes.",
-        "For Guided Retop, solve the position field, extract a pure quad mesh and import the exported OBJ in Aminate."
+        "Set the target face count and run Instant Retop, or select the edges you want Guided Retop to follow.",
+        "Select a continuous edge chain or loop, then click Mark Guide Edges. Amanda’s shoulder and eyelid show where to start.",
+        "Set the approximate face target. Tick Search for closest quad count to compare more passing results.",
+        "Click Remesh with Guides. Read the actual count and inspect the matched edges and adjacent quads on the new mesh."
       ],
-      "buttons": ["Run Instant Retop", "Open Guided Retop", "Import Guided Result"],
+      "buttons": ["Run Instant Retop", "Mark Guide Edges", "Remesh with Guides"],
       "see": "Maya creates and selects a separate quad mesh alongside the source.",
       "help": "Clean up non-manifold input before remeshing. Inspect edge flow and openings before transferring skin weights.",
       "number": "21",
       "tabTitle": "Retop Tool",
-      "searchTerms": "retop retopology remesh topology quadriflow instant meshes guided"
+      "mediaItems": [
+        {"type": "image", "src": "assets/amanda-guided-retop.gif", "title": "Amanda · from marked guide to selected quads"},
+        {"type": "image", "src": "assets/amanda-retop-shoulder-guide.png", "title": "Step 1 · select and mark the shoulder guide"},
+        {"type": "image", "src": "assets/amanda-retop-shoulder-result.png", "title": "Step 2 · inspect the matched guide"},
+        {"type": "image", "src": "assets/amanda-retop-shoulder-strip.png", "title": "Step 3 · inspect the shoulder quad band"},
+        {"type": "image", "src": "assets/amanda-retop-eyelid-strip.png", "title": "Amanda · selected eyelid quad band"}
+      ],
+      "searchTerms": "retop retopology remesh topology guided edge flow face loop"
     },
     {
       "id": "root-motion",
