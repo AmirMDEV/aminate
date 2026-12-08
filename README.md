@@ -13,6 +13,22 @@ Aminate 0.3.19 is the current public release for Maya 2026.
 
 Download **Aminate_v0.3.19.zip**, extract it, open the **aminate** folder, and drag **Aminate_v0_3_19_drag_this_file_into_Maya.py** into the Maya viewport. The legacy installer remains a fallback. Save and restart Maya after updating an already loaded Aminate session.
 
+### Retop Tool
+
+Use **Instant Retop** to rebuild a mesh as quads in Maya. With **Guided Retop**, mark an open edge chain or a closed loop to steer the quad layout. Aminate checks the resulting strip, surface and UVs. Set a starting face count and enable **Search for closest quad count** to compare more passing layouts.
+
+Amanda’s shoulder and eyelid show how the guide becomes a continuous row of quads.
+
+![Amanda Guided Retop walkthrough](https://raw.githubusercontent.com/AmirMDEV/aminate/a86172fe6713860abac82da8b2be3ca0c077e46a/docs/assets/amanda-guided-retop.gif)
+
+| Mark the guide | Check the matched edges |
+| --- | --- |
+| ![Marking the shoulder guide](https://raw.githubusercontent.com/AmirMDEV/aminate/a86172fe6713860abac82da8b2be3ca0c077e46a/docs/assets/amanda-retop-shoulder-guide.png) | ![Remeshed shoulder with matched guide edges](https://raw.githubusercontent.com/AmirMDEV/aminate/a86172fe6713860abac82da8b2be3ca0c077e46a/docs/assets/amanda-retop-shoulder-result.png) |
+
+| Shoulder quad strip | Eyelid quad strip |
+| --- | --- |
+| ![Continuous quad strip on the shoulder](https://raw.githubusercontent.com/AmirMDEV/aminate/a86172fe6713860abac82da8b2be3ca0c077e46a/docs/assets/amanda-retop-shoulder-strip.png) | ![Continuous quad strip around the eyelid](https://raw.githubusercontent.com/AmirMDEV/aminate/a86172fe6713860abac82da8b2be3ca0c077e46a/docs/assets/amanda-retop-eyelid-strip.png) |
+
 ### Included from 0.3.16
 
 - **Teacher Demo:** see which step Maya is working on while it duplicates the rig.
