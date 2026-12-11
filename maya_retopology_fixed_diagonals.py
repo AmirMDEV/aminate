@@ -12,11 +12,6 @@ def _prepare_fixed_diagonals(polygons, corner_sources, native_triangles):
         return None
     ordered, weights, expected = [], [], []
     for polygon, (material_face, corners), triangles in zip(polygons, corner_sources, native_triangles):
-        if len(polygon) == len(set(polygon)) == len(corners) == 3 and _oriented_pair(triangles) == _oriented_pair((polygon,)):
-            ordered.append(tuple(polygon))
-            weights.append((material_face, tuple(corners)))
-            expected.append(_oriented_pair(triangles))
-            continue
         if (len(polygon) != 4 or len(set(polygon)) != 4 or len(corners) != 4
                 or len(triangles) != 2 or any(len(triangle) != 3 for triangle in triangles)):
             return None

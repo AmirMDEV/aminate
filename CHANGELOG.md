@@ -1,5 +1,11 @@
 # Changelog
 
+## Version 0.3.20
+
+- Instant Retop transfers skin weights to the original rig influences on a separate quad mesh.
+- Enable **Closest quad count** to try multiple Maya remeshes and keep the result nearest the target.
+- Marked edges in Feature-guided retopology display in bright pink.
+
 ## Version 0.3.19
 
 - Run Guided Retop inside Maya using open edge chains or closed loops.

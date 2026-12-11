@@ -792,7 +792,7 @@ TAB_WORKFLOW_STEPS = {
     ),
     TAB_RETOP: (
         "Select one polygon mesh.",
-        "Run Instant Retop for automatic quads, or mark guide edges to direct the new edge flow.",
+        "Run Instant Retop for automatic quads, or open Guided Retop to brush edge directions.",
         "Check the separate result before transferring UVs or skin weights.",
     ),
     TAB_ROOT_MOTION: (
@@ -849,7 +849,7 @@ TAB_SEARCH_TERMS = {
     TAB_ONION: "ghost ghosts previous next past future poses spacing arc timing onion skin",
     TAB_ROTATION: "rotation flip twist gimbal euler quaternion spins smooth cleanup",
     TAB_SKIN: "skinning skin weights bones joints mesh transforms freeze scale clothing topology transfer copy",
-    TAB_RETOP: "retop retopology remesh topology guided edge flow face loop",
+    TAB_RETOP: "retop retopology remesh topology quadriflow instant meshes guided",
     TAB_ROOT_MOTION: "root motion independent hips cog follow offset bake keyframes translate rotate scale",
     TAB_RIG_SCALE: "resize size bigger smaller scale character skeleton export unreal fbx",
     TAB_VIDEO: "video image picture reference trace tracing card audio follow overlay sequence",

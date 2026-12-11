@@ -1,16 +1,14 @@
 """Aminate's automatic and guided retopology workflows."""
 
-from array import array
-from collections import Counter, defaultdict
-from hashlib import sha256
+from collections import Counter
 from math import isfinite
 from pathlib import Path
 import shutil
-from statistics import median
+import tempfile
 
 import maya.api.OpenMaya as om
 from maya import cmds
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 
 def selected_mesh():
@@ -148,11 +146,11 @@ def import_quad_obj(filename, name):
     return len(faces)
 
 
-def transfer_appearance(source, result, transform, *, repair_splits=False):
+def transfer_appearance(source, result, transform):
     from maya_guided_quadrangulation import (
         _copy_texture_uv_links, _mesh, _project_face_materials, _uv_layout,
     )
-    from maya_retopology_uv import repair_projected_uv_splits, restore_uv_cuts
+    from maya_retopology_uv import restore_uv_cuts
 
     _project_face_materials(source, result)
     source_sets = [name for name in source.getUVSetNames() if source.numUVs(name)]
@@ -172,8 +170,6 @@ def transfer_appearance(source, result, transform, *, repair_splits=False):
         if name not in result.getUVSetNames() or not result.numUVs(name):
             review.append(name)
             continue
-        if repair_splits:
-            repair_projected_uv_splits(source, result, name)
         restore_uv_cuts(source, result, name)
         mapped, islands, _ = _uv_layout(result, name)
         _, source_islands, _ = _uv_layout(source, name)
@@ -185,201 +181,8 @@ def transfer_appearance(source, result, transform, *, repair_splits=False):
     return review
 
 
-def selected_guide_edges():
-    selection = om.MGlobal.getActiveSelectionList()
-    path = None
-    edges = set()
-    for index in range(selection.length()):
-        try:
-            current, component = selection.getComponent(index)
-        except TypeError as exc:
-            raise ValueError("Select guide edges on one polygon mesh.") from exc
-        if not component.hasFn(om.MFn.kMeshEdgeComponent) or (path is not None and path != current):
-            raise ValueError("Select guide edges on one polygon mesh.")
-        path = current
-        edges.update(om.MFnSingleIndexedComponent(component).getElements())
-    if not edges:
-        raise ValueError("Select the edges you want to use as guides.")
-    return path, edges
-
-
-def guide_set(path):
-    shape = path.fullPathName()
-    sets = cmds.listConnections(shape + ".message", source=False, destination=True,
-                                plugs=True, type="objectSet") or []
-    return next((plug.rsplit(".", 1)[0] for plug in sets
-                 if plug.endswith(".aminateGuideMesh")), None)
-
-
-def guide_topology(path):
-    counts, vertices = om.MFnMesh(path).getVertices()
-    digest = sha256(array("i", counts).tobytes())
-    digest.update(array("i", vertices).tobytes())
-    return digest.hexdigest()
-
-
-def saved_guide_edges(path):
-    node = guide_set(path)
-    if node is None:
-        return set()
-    if cmds.getAttr(node + ".aminateGuideTopology") != guide_topology(path):
-        raise ValueError("The source topology changed. Clear the guides and mark them again.")
-    members = om.MFnSet(om.MSelectionList().add(node).getDependNode(0)).getMembers(False)
-    edges = set()
-    for index in range(members.length()):
-        member, component = members.getComponent(index)
-        if member != path or not component.hasFn(om.MFn.kMeshEdgeComponent):
-            raise ValueError("Guide marks no longer match this mesh. Clear them and mark again.")
-        edges.update(om.MFnSingleIndexedComponent(component).getElements())
-    return edges
-
-
-def save_guide_edges(path, selected):
-    if path.isInstanced():
-        raise ValueError("Mark guides on a unique mesh. Duplicate the instance first.")
-    mesh = om.MFnMesh(path)
-    edges = saved_guide_edges(path) | set(selected)
-    list(edge_paths(mesh, edges))
-    node = guide_set(path)
-    shape = path.fullPathName()
-    cmds.undoInfo(openChunk=True, chunkName="Mark Guide Edges")
-    try:
-        if node is None:
-            node = cmds.sets(empty=True, name="aminateRetopGuides")
-            try:
-                cmds.addAttr(node, longName="aminateGuideMesh", attributeType="message")
-                cmds.addAttr(node, longName="aminateGuideTopology", dataType="string")
-                cmds.setAttr(node + ".aminateGuideTopology", guide_topology(path), type="string")
-                cmds.connectAttr(shape + ".message", node + ".aminateGuideMesh")
-                cmds.sets([f"{shape}.e[{edge}]" for edge in sorted(edges)], add=node)
-            except Exception:
-                cmds.delete(node)
-                raise
-        else:
-            cmds.sets([f"{shape}.e[{edge}]" for edge in sorted(selected)], add=node)
-    finally:
-        cmds.undoInfo(closeChunk=True)
-    return len(edges)
-
-
-def edge_paths(mesh, edges):
-    endpoints = {edge: mesh.getEdgeVertices(edge) for edge in edges}
-    incident = defaultdict(set)
-    for edge, vertices in endpoints.items():
-        for vertex in vertices:
-            incident[vertex].add(edge)
-    if any(len(neighbours) > 2 for neighbours in incident.values()):
-        raise ValueError("Guide edges must form separate paths or loops. Remove branching marks.")
-    remaining = set(edges)
-    while remaining:
-        pending = [remaining.pop()]
-        path = []
-        tips = set()
-        while pending:
-            edge = pending.pop()
-            path.append(edge)
-            for vertex in endpoints[edge]:
-                neighbours = incident[vertex]
-                if len(neighbours) == 1:
-                    tips.add(vertex)
-                unseen = remaining.intersection(neighbours)
-                remaining.difference_update(unseen)
-                pending.extend(unseen)
-        yield path, tips
-
-
-class GuideMatchError(ValueError):
-    """A disposable guided result did not pass validation."""
-
-
-def match_guide_paths(source, output, guides):
-    from maya_guided_quadrangulation import _cycles, _distance_sq, _segments, verified_face_loop
-
-    source_points = source.getPoints(om.MSpace.kWorld)
-    output_points = output.getPoints(om.MSpace.kWorld)
-    output_segments = _segments(output, output_points, range(output.numEdges))
-    edge_spacing = median(a.distanceTo(b) for a, b in output_segments)
-    matched = set()
-    face_loops = 0
-    errors = []
-    for index, (path, tips) in enumerate(guides, 1):
-        segments = _segments(source, source_points, path)
-        tolerance = min(median(a.distanceTo(b) for a, b in segments) * 0.3, edge_spacing * 0.35)
-        limit = tolerance ** 2
-        positions = [point for segment in segments for point in segment]
-        bounds = [(min(p[axis] for p in positions) - tolerance,
-                   max(p[axis] for p in positions) + tolerance) for axis in range(3)]
-
-        def samples(segment):
-            a, b = segment
-            return (a, a + (b - a) * 0.5, b)
-
-        candidates = []
-        seeds = []
-        for edge, segment in enumerate(output_segments):
-            if edge in matched:
-                continue
-            first, midpoint, last = samples(segment)
-            if not all(low <= midpoint[axis] <= high for axis, (low, high) in enumerate(bounds)):
-                continue
-            distance = _distance_sq(midpoint, segments)
-            if distance > limit:
-                continue
-            if not tips:
-                seeds.append((distance, edge))
-            if all(_distance_sq(point, segments) <= limit for point in (first, last)):
-                candidates.append(edge)
-
-        def closed_paths():
-            traced = set()
-            for _, seed in sorted(seeds):
-                if seed in traced:
-                    continue
-                loop = tuple(dict.fromkeys(cmds.polySelect(
-                    output.fullPathName(), edgeLoop=seed, noSelection=True,
-                ) or ()))
-                traced.update(loop or (seed,))
-                if loop and not matched.intersection(loop) and len(_cycles(output, loop)) == 1:
-                    yield loop, ()
-
-        if tips:
-            try:
-                paths = list(edge_paths(output, candidates))
-            except ValueError:
-                paths = []
-        else:
-            paths = closed_paths()
-        for edges, output_tips in paths:
-            if len(tips) != len(output_tips):
-                continue
-            if any(not any(source_points[tip].distanceTo(output_points[end]) <= tolerance
-                           for end in output_tips) for tip in tips):
-                continue
-            rebuilt = [output_segments[edge] for edge in edges]
-            reverse_error = max(_distance_sq(point, segments)
-                                for segment in rebuilt for point in samples(segment))
-            if reverse_error > limit:
-                continue
-            forward_error = max(_distance_sq(point, rebuilt)
-                                for segment in segments for point in samples(segment))
-            if forward_error > limit:
-                continue
-            if not verified_face_loop(output.fullPathName(), edges, allow_open=bool(tips)):
-                continue
-            face_loops += 1
-            matched.update(edges)
-            errors.append({"distance": max(forward_error, reverse_error) ** .5,
-                           "tolerance": tolerance, "output_edges": len(edges)})
-            break
-        else:
-            requirement = "quad face loop" if not tips else "continuous quad strip"
-            raise GuideMatchError(f"Maya could not verify a {requirement} for guide {index}.")
-    return sorted(matched), face_loops, errors
-
-
-def solve_retop_copy(mesh, name, target, guides, guide_pairs, hard_pairs, progress):
+def _remesh_candidate(mesh, name, hard_pairs, target, tolerance):
     from maya_guided_quadrangulation import _mesh
-    from maya_retopology_global_flow import _tag_edges
 
     _, indices = mesh.getTriangles()
     result = create_mesh(name, mesh.getPoints(om.MSpace.kWorld),
@@ -392,106 +195,78 @@ def solve_retop_copy(mesh, name, target, guides, guide_pairs, hard_pairs, progre
         ])
         working.cleanupEdgeSmoothing()
         working.updateSurface()
-        tag = _tag_edges(working, guide_pairs, cmds)
-        if progress is not None:
-            progress(f"Maya is remeshing at a {target:,}-face target…", 2, 5)
         cmds.polyRetopo(
             result, constructionHistory=True, replaceOriginal=True,
-            targetFaceCount=target, targetFaceCountTolerance=20,
-            preserveHardEdges=bool(hard_pairs), preprocessMesh=not guides,
-            useFeatureTags=bool(tag), featureTags=tag,
+            targetFaceCount=target, targetFaceCountTolerance=tolerance,
+            preserveHardEdges=bool(hard_pairs), preprocessMesh=True,
         )
-        if progress is not None:
-            progress("Checking the quad result…", 3, 5)
         cmds.delete(result, constructionHistory=True)
-        output = _mesh(result)
-        counts, _ = output.getVertices()
+        counts, _ = _mesh(result).getVertices()
         if not len(counts) or set(counts) != {4}:
-            error = GuideMatchError if guides else ValueError
-            raise error("Maya did not produce an all-quad mesh.")
-        verified = match_guide_paths(mesh, output, guides) if guides else ([], 0, [])
-        return result, output, len(counts), verified
+            raise ValueError("Maya did not produce an all-quad mesh.")
+        return result, len(counts)
     except Exception:
         cmds.delete(result)
         raise
 
 
-def guided_targets(requested, source_faces):
-    """Search from the requested density with a bounded geometric ladder."""
-    ceiling = min(500000, max(requested * 2, source_faces))
-    target = requested
-    for _ in range(7):
-        yield target
-        if target >= ceiling:
-            return
-        target = min(ceiling, (target * 5 + 3) // 4)
+def _closest_quad_candidate(mesh, name, hard_pairs, target, progress):
+    # Compare actual quad counts. Maya's requested count is only a solver hint.
+    requests = [(target, 20), (target, 0)]
+    attempted = set()
+    best = None
+    last_failure = None
+    try:
+        for requested, tolerance in requests:
+            requested = max(16, min(500000, requested))
+            if (requested, tolerance) in attempted:
+                continue
+            attempted.add((requested, tolerance))
+            if progress is not None:
+                progress(f"Searching for {target:,} quads (pass {len(attempted)} of 6)…", 2, 5)
+            try:
+                candidate, count = _remesh_candidate(mesh, name, hard_pairs, requested, tolerance)
+            except (ValueError, RuntimeError) as exc:
+                last_failure = exc
+            else:
+                if best is None or abs(count - target) < abs(best[1] - target):
+                    previous = best
+                    best = candidate, count
+                    if previous is not None:
+                        cmds.delete(previous[0])
+                else:
+                    cmds.delete(candidate)
+                if count == target:
+                    break
+            if len(attempted) == 2:
+                corrected = round(target * target / best[1]) if best is not None else target
+                step = max(1, round(target * 0.05))
+                requests.extend((value, 0) for value in (
+                    corrected, corrected - step, corrected + step,
+                    target + (step if best is not None and best[1] < target else -step),
+                ))
+        if best is None:
+            raise ValueError(f"Maya could not produce a valid quad candidate: {last_failure}")
+        return best
+    except Exception:
+        if best is not None:
+            cmds.delete(best[0])
+        raise
 
 
-def quad_count_rank(count, requested):
-    return abs(count - requested), count
-
-
-def bounded_guided_targets(requested, source_faces, accepted):
-    """Try the density ladder and at most three extra midpoints."""
-    coarse = guided_targets(requested, source_faces)
-    tried = list(dict.fromkeys((next(coarse), max(16, requested * 7 // 8), *coarse)))
-    yield from tried
-    for _ in range(3):
-        anchor = min(accepted, key=lambda trial: quad_count_rank(trial[1], requested))[0] if accepted else requested
-        ordered = sorted(tried)
-        intervals = [(low, high) for low, high in zip(ordered, ordered[1:]) if high - low > 1]
-        if not intervals:
-            return
-        low, high = min(intervals, key=lambda span: (
-            max(span[0] - anchor, anchor - span[1], 0), span[0] - span[1],
-        ))
-        midpoint = (low + high) // 2
-        tried.append(midpoint)
-        yield midpoint
-
-
-def check_guided_candidate(source, output, rims, shells, dimensions, *, certified=False):
-    from maya_guided_quadrangulation import (
-        _check_opening_contours, _check_protected_surface, _mesh_issues, _open_rims, uv_review,
-    )
-    from maya_retopology_uv_validation import check_candidate, describe_error
-
-    path = output.fullPathName()
-    if any(_mesh_issues(path).values()):
-        raise GuideMatchError("The mesh has non-manifold or overlapping components.")
-    if cmds.polyEvaluate(path, shell=True) != shells:
-        raise GuideMatchError("The number of mesh shells changed.")
-    rebuilt_rims = _open_rims(output, require_cycles=True)
-    if len(rebuilt_rims) != len(rims):
-        raise GuideMatchError("The number of mesh openings changed.")
-    _, issues = uv_review(source.fullPathName(), path, compare_seams=not certified)
-    if issues:
-        raise GuideMatchError(issues[0])
-    if certified:
-        return
-    _check_opening_contours(source, output, rims, rebuilt_rims)
-    _check_protected_surface(source, output)
-    if dimensions.resolutions:
-        paint = check_candidate(source, output, dimensions, None)
-        issue = describe_error(paint)
-        if issue:
-            raise GuideMatchError(issue)
-
-
-def run_instant_retop(target, progress=None, *, report=None, guide_path=None, guide_edges=(),
-                      bounded_search=False):
-    from maya_guided_quadrangulation import _mesh, _open_rims, _RebuildRejected
+def run_instant_retop(target, progress=None, *, report=None, closest_quad_count=False):
+    from maya_guided_quadrangulation import _mesh
+    from maya_skin_transfer import _copy_skin_adaptive, _mesh_target_from_node
+    from maya_skinning_cleanup import _find_skin_cluster
 
     if progress is not None:
         progress("Checking the selected mesh…", 0, 5)
-    mesh = om.MFnMesh(guide_path) if guide_path is not None else selected_mesh()
+    mesh = selected_mesh()
     validate_input(mesh)
-    guides = list(edge_paths(mesh, guide_edges))
-    bounded_search = bool(guides and bounded_search)
-    guide_pairs = {tuple(sorted(mesh.getEdgeVertices(edge))) for edge in guide_edges}
     name = mesh.name().rsplit("|", 1)[-1].rsplit(":", 1)[-1]
     selection = om.MGlobal.getActiveSelectionList()
     source_transform = mesh.fullPathName().rsplit("|", 1)[0]
+    source_skin = _find_skin_cluster(mesh.fullPathName())
     rotate_pivot = cmds.xform(source_transform, query=True, worldSpace=True, rotatePivot=True)
     scale_pivot = cmds.xform(source_transform, query=True, worldSpace=True, scalePivot=True)
     hard_pairs = {
@@ -500,135 +275,38 @@ def run_instant_retop(target, progress=None, *, report=None, guide_path=None, gu
     }
     if progress is not None:
         progress("Preparing a separate mesh…", 1, 5)
-    if guides:
-        from maya_retopology_uv_validation import texture_dimensions
-
-        rims = _open_rims(mesh, require_cycles=True)
-        shells = cmds.polyEvaluate(mesh.fullPathName(), shell=True)
-        dimensions = texture_dimensions(mesh)
-        if dimensions.issues:
-            raise ValueError("Cannot verify the source textures. " + str(dimensions.issues))
     cmds.undoInfo(openChunk=True, chunkName="Instant Retop")
     result = None
-    winner = None
     try:
-        suffix = "_guidedRetop" if guides else "_instantRetop"
-        rejected = []
-        accepted = []
-        preserved_layout = False
-        if bounded_search:
-            targets = bounded_guided_targets(target, mesh.numPolygons, accepted)
+        output_name = name + "_instantRetop"
+        if closest_quad_count:
+            result, count = _closest_quad_candidate(mesh, output_name, hard_pairs, target, progress)
         else:
-            targets = guided_targets(target, mesh.numPolygons) if guides else (target,)
-        for attempt_target in targets:
-            try:
-                result, output, count, verified = solve_retop_copy(
-                    mesh, name + suffix, attempt_target, guides, guide_pairs, hard_pairs, progress,
-                )
-                if progress is not None:
-                    progress("Transferring UVs and materials…", 4, 5)
-                review = transfer_appearance(mesh, output, result, repair_splits=bool(guides))
-                if guides:
-                    output = _mesh(result)
-                    if progress is not None:
-                        progress("Verifying UVs, openings and surface…", 4, 5)
-                    check_guided_candidate(mesh, output, rims, shells, dimensions)
-            except (GuideMatchError, _RebuildRejected) as error:
-                if not guides:
-                    raise
-                rejected.append((attempt_target, str(error)))
-                if result:
-                    cmds.delete(result)
-                    result = None
-                continue
-            accepted.append((attempt_target, count))
-            if winner is None or quad_count_rank(count, target) < quad_count_rank(winner[1], target):
-                if winner is not None:
-                    cmds.delete(winner[0])
-                winner = (result, count, verified, review, attempt_target)
-            else:
-                cmds.delete(result)
-            result = None
-            if not bounded_search or count == target:
-                break
-        if winner is not None:
-            result, count, verified, review, attempt_target = winner
-        else:
-            from maya_retopology_preservation import recover_surface
-
-            def preserving(message="Building a surface-preserving quad layout…"):
-                if progress is not None:
-                    progress(message, 4, 5)
-
-            preserving()
-            recovered = None
-            if any(tips for _, tips in guides):
-                from maya_retopology_quad_recovery import recover_open_guide_pairs
-                from maya_retopology_sector_surface import recover_sector_surface
-
-                paired = recover_open_guide_pairs(mesh, name + "_guidePairs", guide_pairs, preserving)
-                if paired is not None:
-                    paired_mesh, _ = paired
-                    try:
-                        recovered = recover_sector_surface(paired_mesh, name + suffix, live=False,
-                                                           dimensions=dimensions, checkpoint=preserving)
-                        if recovered is not None:
-                            candidate, _ = recovered
-                            result = candidate.fullPathName().rsplit("|", 1)[0]
-                            try:
-                                match_guide_paths(mesh, candidate, guides)
-                                check_guided_candidate(mesh, candidate, rims, shells, dimensions, certified=True)
-                            except GuideMatchError:
-                                cmds.delete(result)
-                                result = None
-                                recovered = None
-                    finally:
-                        cmds.delete(paired_mesh.fullPathName().rsplit("|", 1)[0])
-            if recovered is None:
-                recovered = recover_surface(mesh, name + suffix, live=False, repair=False,
-                                            dimensions=dimensions, checkpoint=preserving)
-            if recovered is None:
-                raise GuideMatchError(
-                    f"No guided result passed through the {attempt_target:,}-face target. "
-                    f"Last issue: {rejected[-1][1]}"
-                )
-            output, _ = recovered
-            result = output.fullPathName().rsplit("|", 1)[0]
-            count = output.numPolygons
-            if not count or set(output.getVertices()[0]) != {4}:
-                raise GuideMatchError("The surface-preserving result was not all quads.")
-            verified = match_guide_paths(mesh, output, guides)
-            check_guided_candidate(mesh, output, rims, shells, dimensions, certified=True)
-            review = []
-            attempt_target = None
-            preserved_layout = True
-        matched, face_loops, guide_errors = verified
+            if progress is not None:
+                progress("Maya is remeshing…", 2, 5)
+            result, count = _remesh_candidate(mesh, output_name, hard_pairs, target, 20)
         if progress is not None:
-            progress("Restoring source pivots…", 4, 5)
+            progress("Checking the quad result…", 3, 5)
+            progress("Transferring UVs, materials and skinning…", 4, 5)
+        review = transfer_appearance(mesh, _mesh(result), result)
         cmds.xform(result, worldSpace=True, preserve=True, rotatePivot=rotate_pivot)
         cmds.xform(result, worldSpace=True, preserve=True, scalePivot=scale_pivot)
-        if matched:
-            shape = _mesh(result).fullPathName()
-            cmds.select([f"{shape}.e[{edge}]" for edge in matched], replace=True)
-        else:
-            cmds.select(result, replace=True)
+        if source_skin:
+            _, metrics = _copy_skin_adaptive(
+                {"shape": mesh.fullPathName(), "transform": source_transform},
+                _mesh_target_from_node(result),
+            )
+            if metrics["influence_coverage"] < 1 or metrics["target_nonzero_vertex_coverage"] < 1:
+                raise ValueError("Skin transfer left missing influences or unweighted vertices.")
+        cmds.select(result, replace=True)
         if report is not None:
-            report["uv_review"] = review
-            report["guides_matched"] = len(guides)
-            report["face_loops"] = face_loops
-            report["guide_errors"] = guide_errors
-            report["solve_target"] = attempt_target
-            report["rejected_targets"] = rejected
-            report["preserved_layout"] = preserved_layout
-            report["accepted_targets"] = accepted
-            report["bounded_search"] = bounded_search
+            report.update(uv_review=review, skin_transferred=bool(source_skin))
         if progress is not None:
             progress("Quad mesh ready.", 5, 5)
         return count
     except Exception:
-        for node in {result, winner[0] if winner else None} - {None}:
-            if cmds.objExists(node):
-                cmds.delete(node)
+        if result is not None:
+            cmds.delete(result)
         om.MGlobal.setActiveSelectionList(selection)
         raise
     finally:
@@ -654,7 +332,7 @@ class RetopPanel(QtWidgets.QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.setObjectName("aminateRetopTool")
-        self.guide_path = None
+        self.guided_job = None
         layout = QtWidgets.QVBoxLayout(self)
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
@@ -663,31 +341,54 @@ class RetopPanel(QtWidgets.QWidget):
         self.target = QtWidgets.QSpinBox()
         self.target.setRange(16, 500000)
         self.target.setValue(5000)
-        form.addRow("Starting target", self.target)
+        form.addRow("Target faces", self.target)
         self.auto_button = QtWidgets.QPushButton("Run Instant Retop")
         self.auto_button.clicked.connect(self.run_auto)
-        form.addRow(self.auto_button)
+        self.closest_count = QtWidgets.QCheckBox("Closest quad count")
+        self.closest_count.setToolTip("Try up to six Maya remeshes and keep the closest result.")
+        action_row = QtWidgets.QHBoxLayout()
+        action_row.addWidget(self.auto_button)
+        action_row.addWidget(self.closest_count)
+        form.addRow(action_row)
         layout.addWidget(automatic)
 
-        guided, form = self.group("Guided Retop")
-        instructions = QtWidgets.QLabel("Select edges where you want the new edge flow.")
+        guided, form = self.group("Guided Retop · Instant Meshes")
+        instructions = QtWidgets.QLabel(
+            "Use Orientation Comb to brush edge directions, then solve Position. "
+            "In Export mesh, enable Pure quad mesh, click Extract mesh and save as OBJ."
+        )
         instructions.setWordWrap(True)
         form.addRow(instructions)
-        mark = QtWidgets.QPushButton("Mark Guide Edges")
-        mark.clicked.connect(self.mark_guides)
-        form.addRow(mark)
-        self.guide_count = QtWidgets.QLabel("Guide marks are saved with the scene.")
-        form.addRow(self.guide_count)
-        self.bounded_search = QtWidgets.QCheckBox("Search for closest quad count")
-        self.bounded_search.setToolTip("Try more targets and keep the passing result closest to the requested quad count.")
-        form.addRow(self.bounded_search)
-        self.guided_button = QtWidgets.QPushButton("Remesh with Guides")
-        self.guided_button.clicked.connect(lambda: self.run_auto(guided=True))
-        form.addRow(self.guided_button)
-        self.clear_guides_button = QtWidgets.QPushButton("Clear Guides")
-        self.clear_guides_button.clicked.connect(self.clear_guides)
-        form.addRow(self.clear_guides_button)
+        launch = QtWidgets.QPushButton("Open Guided Retop")
+        launch.clicked.connect(self.open_guided)
+        form.addRow(launch)
+        collect = QtWidgets.QPushButton("Import Guided Result")
+        collect.clicked.connect(self.import_guided)
+        form.addRow(collect)
+        discard = QtWidgets.QPushButton("Discard Guided Handoff")
+        discard.clicked.connect(self.discard_guided)
+        form.addRow(discard)
         layout.addWidget(guided)
+
+        feature_toggle = QtWidgets.QPushButton("Feature-guided retopology")
+        feature_toggle.setCheckable(True)
+        layout.addWidget(feature_toggle)
+        feature_view = QtWidgets.QScrollArea()
+        feature_view.setWidgetResizable(True)
+        feature_view.hide()
+        layout.addWidget(feature_view, 1)
+
+        def show_feature_guides(visible):
+            panel = feature_view.widget()
+            if visible and panel is None:
+                from maya_guided_quadrangulation import build_panel
+
+                feature_view.setWidget(build_panel(QtWidgets, feature_view, QtGui))
+            elif panel is not None and not visible:
+                panel.findChild(QtWidgets.QPushButton, "aminateBendGuides").setChecked(False)
+            feature_view.setVisible(visible)
+
+        feature_toggle.toggled.connect(show_feature_guides)
 
         loops, form = self.group("Loop Selection")
         hint = QtWidgets.QLabel("Select one edge to set the loop direction.")
@@ -702,48 +403,60 @@ class RetopPanel(QtWidgets.QWidget):
         layout.addWidget(loops)
 
         layout.addWidget(self.status)
-        layout.addStretch()
 
     def group(self, title):
         group = QtWidgets.QGroupBox(title)
         return group, QtWidgets.QFormLayout(group)
 
-    def run_auto(self, *, guided=False):
+    def executable(self, key, label, detected=""):
+        settings = QtCore.QSettings("Aminate", "Retop Tool")
+        existing = settings.value(key, "", type=str)
+        if existing and Path(existing).is_file():
+            return existing
+        if detected and Path(detected).is_file():
+            return detected
+        filename, _ = QtWidgets.QFileDialog.getOpenFileName(self, f"Locate {label}", filter="Applications (*.exe);;All files (*)")
+        if filename:
+            settings.setValue(key, filename)
+        return filename
+
+    def prepare(self):
+        mesh = selected_mesh()
+        validate_input(mesh)
+        name = mesh.name().rsplit("|", 1)[-1].rsplit(":", 1)[-1]
+        work = tempfile.TemporaryDirectory(prefix="aminate-retop-")
+        source = Path(work.name) / "source.obj"
+        write_obj(source, mesh)
+        uuid = om.MFnDependencyNode(mesh.object()).uuid().asString()
+        return work, source, name, uuid
+
+    @staticmethod
+    def require_source(uuid):
+        if not cmds.ls(uuid):
+            raise ValueError("The original mesh is no longer in the scene.")
+
+    def run_auto(self):
         if not self.auto_button.isEnabled():
             return
         self.auto_button.setEnabled(False)
-        self.guided_button.setEnabled(False)
         try:
             from maya_aminate_ui import OperationProgress
 
             self.status.clear()
             target = self.target.value()
             details = {}
-            options = self.guide_options() if guided else {}
             with OperationProgress.for_operation(
-                self, "Guided Retop" if guided else "Instant Retop", "Checking the selected mesh…",
+                self, "Instant Retop", "Checking the selected mesh…",
             ) as report:
                 count = run_instant_retop(
                     target, progress=report, report=details,
-                    bounded_search=guided and self.bounded_search.isChecked(), **options,
+                    closest_quad_count=self.closest_count.isChecked(),
                 )
             message = f"Created a separate mesh with {count:,} quads."
-            if guided:
-                message += f" Matched and selected {details['guides_matched']} guide paths."
-                if details["face_loops"]:
-                    message += f" Verified {details['face_loops']} adjacent quad strips."
-                if details["bounded_search"]:
-                    attempts = len(details["accepted_targets"]) + len(details["rejected_targets"])
-                    message += (f" Requested {target:,}. Closest verified result found: "
-                                f"{count:,} quads ({attempts} targets tried).")
-                    if details["preserved_layout"]:
-                        message += " Used the surface-preserving layout."
-                elif details["preserved_layout"]:
-                    message += (f" Started at {target:,}. The {count:,}-quad surface-preserving "
-                                "result was the first to pass the checks.")
-                elif details["solve_target"] != target:
-                    message += (f" Started at {target:,}. The {details['solve_target']:,}-face target "
-                                "was the first to pass the checks.")
+            if self.closest_count.isChecked():
+                message += f" Target: {target:,}."
+            if details["skin_transferred"]:
+                message += " Skin weights transferred to the original influences."
             if details["uv_review"]:
                 message += " Check UV seams or missing UVs in " + ", ".join(details["uv_review"]) + "."
             self.status.setText(message)
@@ -751,44 +464,45 @@ class RetopPanel(QtWidgets.QWidget):
             self.status.setText(str(exc))
         finally:
             self.auto_button.setEnabled(True)
-            self.guided_button.setEnabled(True)
 
-    def mark_guides(self):
+    def open_guided(self):
         try:
-            path, selected = selected_guide_edges()
-            count = save_guide_edges(path, selected)
-            self.guide_path = path
-            self.guide_count.setText(f"{count:,} guide edges marked")
-            self.status.clear()
-        except (ValueError, RuntimeError) as exc:
+            if self.guided_job:
+                raise ValueError("Import the current guided result or discard the current handoff first.")
+            work, source, name, uuid = self.prepare()
+            executable = self.executable("instantMeshes", "Instant Meshes", instant_meshes_executable())
+            if not executable:
+                return
+            # Windows locks the child process's working directory until it exits.
+            started, _ = QtCore.QProcess.startDetached(
+                executable, [str(source)], str(Path(executable).parent),
+            )
+            if not started:
+                raise ValueError("Instant Meshes could not be opened.")
+            self.guided_job = (work, name, uuid)
+            self.status.setText("Save the result as an OBJ in Instant Meshes, then import it here.")
+        except (OSError, ValueError, RuntimeError) as exc:
             self.status.setText(str(exc))
 
-    def guide_source(self):
-        if om.MGlobal.getActiveSelectionList().length():
-            return selected_mesh().getPath()
-        if self.guide_path is None or not self.guide_path.isValid():
-            raise ValueError("Select the source mesh with saved guide edges.")
-        return self.guide_path
-
-    def guide_options(self):
-        path = self.guide_source()
-        edges = saved_guide_edges(path)
-        if not edges:
-            raise ValueError("Select source edges and click Mark Guide Edges first.")
-        self.guide_path = path
-        self.guide_count.setText(f"{len(edges):,} guide edges marked")
-        return {"guide_path": path, "guide_edges": tuple(sorted(edges))}
-
-    def clear_guides(self):
+    def import_guided(self):
         try:
-            node = guide_set(self.guide_source())
-            if node:
-                cmds.delete(node)
-            self.guide_path = None
-            self.guide_count.setText("No guide edges marked")
-            self.status.clear()
-        except (ValueError, RuntimeError) as exc:
+            if not self.guided_job:
+                raise ValueError("Open Guided Retop for the selected mesh first.")
+            work, name, uuid = self.guided_job
+            self.require_source(uuid)
+            filename, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self, "Import Instant Meshes result", work.name, "Wavefront OBJ (*.obj)",
+            )
+            if filename:
+                count = import_quad_obj(filename, name + "_guidedRetop")
+                self.guided_job = None
+                self.status.setText(f"Created a separate mesh with {count:,} quads.")
+        except (OSError, ValueError, RuntimeError) as exc:
             self.status.setText(str(exc))
+
+    def discard_guided(self):
+        self.guided_job = None
+        self.status.setText("Guided handoff cleared.")
 
     def select_loop(self, *, faces):
         try:

@@ -31,6 +31,7 @@ _BAND_COLORS = (
     (0.16, 0.68, 0.90), (0.94, 0.56, 0.19), (0.45, 0.80, 0.38),
     (0.79, 0.44, 0.80), (0.95, 0.78, 0.32), (0.35, 0.78, 0.72),
 )
+_GUIDE_EDGE_PINK = (1.0, 20 / 255, 147 / 255)
 _RETOPOLOGY_SOURCE_ATTR = "aminateRetopologySource"
 _RETOPOLOGY_MEASUREMENTS_ATTR = "aminateRetopologyMeasurements"
 
@@ -42,6 +43,7 @@ class BendZone:
     faces: tuple
     boundaries: tuple
     kind: str = "bend"
+    marked_edges: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -154,17 +156,18 @@ def capture_bend_zone(*, allow_rough=False, kind="bend"):
     shape = _selected_mesh()
     components = cmds.filterExpand(selectionMask=34, expand=True, fullPath=True) or []
     faces = {int(component.rsplit("[", 1)[1][:-1]) for component in components}
-    edges = cmds.filterExpand(selectionMask=32, expand=True, fullPath=True) or []
+    edge_components = cmds.filterExpand(selectionMask=32, expand=True, fullPath=True) or []
+    edges = tuple(sorted({int(component.rsplit("[", 1)[1][:-1]) for component in edge_components}))
     if edges:
         iterator = om.MItMeshEdge(_mesh(shape).getPath())
-        for component in edges:
-            iterator.setIndex(int(component.rsplit("[", 1)[1][:-1]))
+        for edge in edges:
+            iterator.setIndex(edge)
             faces.update(iterator.getConnectedFaces())
     if not faces:
         message = ("Select a few faces or edges near the joint." if allow_rough else
                    "Select a complete band of faces or an edge loop around the bend.")
         raise ValueError(message if kind == "bend" else "Select a few faces or edges touching one eyelid or lip rim.")
-    return replace(_bend_zone(shape, faces, allow_rough=allow_rough), kind=kind)
+    return replace(_bend_zone(shape, faces, allow_rough=allow_rough), kind=kind, marked_edges=edges)
 
 
 def capture_mouth_corners():
@@ -531,9 +534,45 @@ def _show_zone_overlay(zone, color):
         positions = iterator.getPoints(om.MSpace.kWorld)
         counts.append(len(positions))
         points.extend(point + normal * offset for point in positions)
+    return _show_guide_overlay("AminateBendGuide", points, counts, color)
+
+
+def _show_guide_edges(zone):
+    edges = zone.marked_edges or tuple(edge for ring in zone.boundaries for edge in ring)
+    if not edges:
+        return None
+    source = _mesh(_zone_mesh(zone))
+    world = om.MSpace.kWorld
+    bounds = cmds.exactWorldBoundingBox(source.fullPathName())
+    scale = math.dist(bounds[:3], bounds[3:])
+    vertices = source.getPoints(world)
+    edge_iter = om.MItMeshEdge(source.getPath())
+    face_iter = om.MItMeshPolygon(source.getPath())
+    points = []
+    for index in edges:
+        edge_iter.setIndex(index)
+        a, b = (vertices[vertex] for vertex in source.getEdgeVertices(index))
+        width = min(scale * 0.003, a.distanceTo(b) * 0.12)
+        if not width:
+            continue
+        for face in edge_iter.getConnectedFaces():
+            face_iter.setIndex(face)
+            normal = face_iter.getNormal(world)
+            inward = (normal ^ (b - a)).normal()
+            if inward * (face_iter.center(world) - a) < 0:
+                inward *= -1
+            lift = normal * (scale * 0.0012)
+            inner = lift + inward * width
+            points.extend((a + lift, b + lift, b + inner, a + inner))
+    if points:
+        return _show_guide_overlay("AminatePinkGuideEdges", points, [4] * (len(points) // 4), _GUIDE_EDGE_PINK)
+    return None
+
+
+def _show_guide_overlay(name, points, counts, color):
     modifier = om.MDagModifier()
     root = modifier.createNode("transform")
-    modifier.renameNode(root, "AminateBendGuide")
+    modifier.renameNode(root, name)
     modifier.doIt()
     try:
         root_fn = om.MFnDependencyNode(root)
@@ -565,48 +604,20 @@ def _clear_zone_overlay(handle):
         modifier.doIt()
 
 
-def _ordered_open_edges(mesh, edges):
-    incident = defaultdict(list)
-    for edge in edges:
-        a, b = mesh.getEdgeVertices(edge)
-        incident[a].append((edge, b))
-        incident[b].append((edge, a))
-    tips = [vertex for vertex, links in incident.items() if len(links) == 1]
-    if len(tips) != 2 or any(len(links) > 2 for links in incident.values()):
-        return (), None
-    ordered = []
-    vertex, previous_edge = min(tips), None
-    for _ in edges:
-        following = [(edge, other) for edge, other in incident[vertex] if edge != previous_edge]
-        if len(following) != 1:
-            return (), None
-        previous_edge, vertex = following[0]
-        ordered.append(previous_edge)
-    if vertex != max(tips):
-        return (), None
-    return tuple(ordered), min(tips)
-
-
-def verified_face_loop(shape, loop, excluded=(), *, allow_open=False):
-    """Find a one-quad-wide strip next to a closed loop or an allowed open chain."""
+def verified_face_loop(shape, loop, excluded=()):
+    """Find a one-quad-wide strip next to a closed edge loop."""
     mesh = _mesh(shape)
     cycles = _cycles(mesh, loop)
-    closed = len(cycles) == 1
-    if closed:
-        path = cycles[0]
-        first_edge, second_edge = path[:2]
-        a, b = mesh.getEdgeVertices(first_edge)
-        start = b if a in mesh.getEdgeVertices(second_edge) else a
-    elif allow_open:
-        path, start = _ordered_open_edges(mesh, loop)
-        if not path:
-            return ()
-    else:
+    if len(cycles) != 1:
         return ()
+    cycle = cycles[0]
     edge_iter = om.MItMeshEdge(mesh.getPath())
     polygon_iter = om.MItMeshPolygon(mesh.getPath())
+    first_edge, second_edge = cycle[:2]
+    a, b = mesh.getEdgeVertices(first_edge)
+    start = b if a in mesh.getEdgeVertices(second_edge) else a
     sides = [[], []]
-    for edge_index in path:
+    for edge_index in cycle:
         a, b = mesh.getEdgeVertices(edge_index)
         end = b if a == start else a
         edge_iter.setIndex(edge_index)
@@ -618,26 +629,20 @@ def verified_face_loop(shape, loop, excluded=(), *, allow_open=False):
             polygon_iter.setIndex(face)
             edges = tuple(polygon_iter.getEdges())
             edge_offset = edges.index(edge_index)
-            # The edges at either end of the guide segment join neighbouring quads.
+            # Opposite edges continue across a quad. Neighbours must share one of them.
             cross_edges = {edges[(edge_offset - 1) % 4], edges[(edge_offset + 1) % 4]}
             sides[side].append((face, cross_edges))
         start = end
     for side in sides:
         faces = tuple(face for face, _ in side)
-        if len(set(faces)) != len(path) or len(faces) != len(path) or set(faces).intersection(excluded):
+        if len(set(faces)) != len(cycle) or len(faces) != len(cycle) or set(faces).intersection(excluded):
             continue
-        successors = side[1:] + side[:1] if closed else side[1:]
-        shared = [edges & following for (_, edges), (_, following) in zip(side, successors)]
-        if any(len(pair) != 1 for pair in shared) or len(set().union(*shared)) != len(shared):
+        shared = [edges & following for (_, edges), (_, following) in zip(side, side[1:] + side[:1])]
+        if any(len(pair) != 1 for pair in shared) or len(set.union(*shared)) != len(faces):
             continue
-        if closed:
-            band = _bend_zone(shape, set(faces), allow_rough=True)
-            if band.boundaries and any(set(border) == set(path) for border in band.boundaries):
-                return faces
-        else:
-            vertices = {vertex for face in faces for vertex in mesh.getPolygonVertices(face)}
-            if len(vertices) == 2 * (len(path) + 1):
-                return faces
+        band = _bend_zone(shape, set(faces), allow_rough=True)
+        if band.boundaries and any(set(border) == set(cycle) for border in band.boundaries):
+            return faces
     return ()
 
 
@@ -3362,7 +3367,7 @@ def _register_panel_cleanup(panel, app, QtCore, cleanup):
 
 
 def build_panel(QtWidgets, parent, QtGui=None):
-    """Build the Character Skinning subpanel using Aminate's Qt binding."""
+    """Build the feature-guided retopology panel using Aminate's Qt binding."""
     from maya_aminate_ui import OperationProgress, QtCore, require_widget_thread
 
     require_widget_thread()
@@ -3461,6 +3466,7 @@ def build_panel(QtWidgets, parent, QtGui=None):
     cleanup_toggle.toggled.connect(cleanup_panel.setVisible)
     cleanup_panel.hide()
     guide_toggle = QtWidgets.QPushButton("Bend guides")
+    guide_toggle.setObjectName("aminateBendGuides")
     guide_toggle.setCheckable(True)
     guide_toggle.setToolTip("Mark joints, eyelids and lips where you want closed support loops.")
     layout.addWidget(guide_toggle)
@@ -3669,6 +3675,9 @@ def build_panel(QtWidgets, parent, QtGui=None):
             try:
                 for index, zone in enumerate(zones):
                     overlays.append(_show_zone_overlay(zone, _BAND_COLORS[index % len(_BAND_COLORS)]))
+                    edge_overlay = _show_guide_edges(zone)
+                    if edge_overlay is not None:
+                        overlays.append(edge_overlay)
             except (ValueError, RuntimeError):
                 clear_overlays()
                 raise
